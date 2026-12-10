@@ -33,7 +33,7 @@ Uninstall from the installed folder with `node scripts/install.mjs uninstall` (`
 - `server/hub.js`: loopback HTTP/SSE; `scan.js`: catalog; `live.js`: preview; `notes.js`: review; `jobs.js`: queue; `tools.js`, `mcp.js`, `cli.js`: agent tools.
 - `server/guard.js`: built-in render protection; `ramhogs.js`: RAM consumers; `encoders.js`: probed encoder arguments.
 - `server/config.js`, `scripts/init-config.mjs`: workspace and settings; `scripts/agents.mjs`: agent integrations; `scripts/install.mjs`: shared Windows/Unix install/update/uninstall/launch decisions.
-- `ui/app.js`, `ui/review*`: vanilla browser UI. `engine-hooks/`: page hooks (`vhtweaks.js`, `vh2d.js`) and the craft library (`vhcraft.js`); `examples/hello-film`: example; `templates/new-film`: film starter (+ a copy of `vhcraft.js`).
+- `ui/app.js`, `ui/review*`: vanilla browser UI. `engine-hooks/`: page hooks (`vhtweaks.js`, `vh2d.js`), the craft library (`vhcraft.js`) and the cinematic type rig (`vhcine.js`); `examples/hello-film`: example; `templates/new-film`: film starter (+ copies of `vhcraft.js` and `vhcine.js`).
 
 ## Development rules
 - Work on scratch copies and test hubs, never the user's films or another install. Other sessions may be rendering.

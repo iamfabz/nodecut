@@ -1,0 +1,56 @@
+# Composition — decide the frame once, then put every beat inside it
+
+## TLDR
+
+The frame is cut into a grid of named cells before anything is made. Every beat gets one cell and draws inside it.
+One composition for the film, not a new one per beat. The grid is drawn as an image (`shotgrid.png`) before a single
+still or clip is generated, and the hub refuses generation until that image exists.
+
+## Why
+
+A film that looks amateur is usually not badly drawn. It is composed differently on every beat: the subject drifts, the
+words land wherever the last beat left them, nothing lines up with anything, and the eye has to re-find the frame every
+few seconds. That is the visual equivalent of a band where everyone is playing in a different key.
+
+A senior editor does not solve this per shot. They decide the frame, then every shot is cut to fit it.
+
+## The grid
+
+Rows are letters, columns numbers. A 3×3 grid:
+
+```
+A1  A2  A3
+B1  B2  B3
+C1  C2  C3
+```
+
+`B2` is the centre. The four corners and four edges are the rest. That is enough: nine places is more composition than
+most one-minute films use.
+
+## The four rules
+
+1. **One cell per beat, and the cell is written down.** `plan.json` carries `grid.cell` on every beat. Do not invent a
+   position in `film.js` that the plan does not have.
+2. **Draw through the grid.** `VHGRID.zone(g, GRID, 'B2', (g, cell) => …)` clips the canvas to the cell, so the picture
+   physically cannot spill. A word beat goes through `VHGRID.gridCine(...)`, which puts a camera in front of the type and
+   still sizes it to fit the cell; `gridKinetic(...)` is the fallback, not the default.
+3. **Never repeat a cell three beats running.** The planner walks the grid so neighbours differ. Three beats in one place
+   is a slideshow with a fixed camera.
+4. **The hero moment is `B2`.** The centre is the strongest place in the frame. Spend it once, on the beat the film is
+   for — the product, the face, the number. If everything is centred, nothing is.
+
+## What good looks like
+
+- The subject sits **on** a third or the centre, not near it. Near is what looks like an accident.
+- Type stays inside the safe area, which the grid image draws for you. Nothing important within ~5% of any edge.
+- A wide shot breathes: the subject occupies one cell and the rest is space. A close-up fills its cell and nothing else.
+- Consecutive beats that share a subject keep it in the **same** cell, so the cut reads as a cut and not as a jump.
+  Consecutive beats that change subject move cell, so the change reads as a change.
+
+## The check
+
+Open `shotgrid.png` in the project folder. It shows every cell, every beat's timecode and the cell it lives in, and the
+signature that generation is gated on. If a beat's chip is not in the place the film puts it, the film and the plan have
+drifted — fix the plan, rebuild with `hub_shotgrid({rebuild:true})`, then fix the code.
+
+A render also lints the source: a film that never loads `vhgrid.js`, or never names a plan beat, gets a note on the job.

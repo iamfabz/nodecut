@@ -10,6 +10,7 @@ public source, the source is named — that is a citation, not a copy. Nothing h
 | file | when |
 |---|---|
 | [`routing.md`](routing.md) | **always first.** Brief → which pipeline fits and which files below to read |
+| [`composition.md`](composition.md) | **always.** The shot grid: one frame, one cell per beat, and how to draw inside it |
 | [`pacing.md`](pacing.md) | any film with more than three beats: how long a shot holds, how often something changes |
 | [`mediums.md`](mediums.md) | choosing what each beat is *made of* — the single biggest decision in the film |
 | [`story.md`](story.md) | a film that has to explain something, or persuade |

@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { HUB_DIR, DATA_DIR, readJson } from './util.js';
 import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_ALIASES, noteStatus, projectStatus, isOpenNote, normalizeNote } from '../ui/values.js';
 import * as planning from './plan.js';
+import * as shotgrid from './shotgrid.js';
 import { readBrief } from './brief.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
@@ -109,7 +110,7 @@ export const TOOLS = {
     },
   },
   hub_generate_plate: {
-    description: 'Make a still with a text-to-image model (DeepInfra FLUX) and store it in the film\'s gen/ folder. It costs money: the tool refuses unless generation is switched on in Settings > Generation and today\'s spend is under the cap. Use it for a background plate, a character still, or the starting frame of a clip.',
+    description: 'Make a still with a text-to-image model (DeepInfra FLUX) and store it in the film\'s gen/ folder. It costs money: the tool refuses unless generation is switched on in Settings > Generation and today\'s spend is under the cap. HARD GATE: it also refuses until the film\'s shotgrid image exists (hub_shotgrid), because a still is made to fill a specific cell — the grid comes first. Use it for a background plate, a character still, or the starting frame of a clip.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       prompt: z.string().describe('What the still shows. Be specific: subject, light, lens, mood.'),
@@ -157,7 +158,7 @@ export const TOOLS = {
     },
   },
   hub_generate_clip: {
-    description: 'Make a video clip and bake it into atlases the film can draw. Give plateId to animate an existing still (image-to-video); leave it out and describe the whole shot to generate it from text alone (text-to-video). Costs money per second and the price is shown before it submits. image-to-video is the normal way to make a moving beat: generate the still first with hub_generate_still, then animate it, because you can see and pose the picture before spending money on motion. text-to-video has no picture to match, so a second text_to_video clip will not continue the first one — for a multi-shot idea, animate plates instead. The job runs for minutes, so this returns immediately with an asset id; the clip lands in gen/ when it finishes.',
+    description: 'Make a video clip and bake it into atlases the film can draw. HARD GATE: no clip is generated until the film\'s shotgrid image exists and matches plan.json (hub_shotgrid) — a moving beat still has to land in its cell. Give plateId to animate an existing still (image-to-video); leave it out and describe the whole shot to generate it from text alone (text-to-video). Costs money per second and the price is shown before it submits. image-to-video is the normal way to make a moving beat: generate the still first with hub_generate_plate, then animate it, because you can see and pose the picture before spending money on motion. text-to-video has no picture to match, so a second text_to_video clip will not continue the first one — for a multi-shot idea, animate plates instead. The job runs for minutes, so this returns immediately with an asset id; the clip lands in gen/ when it finishes.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       plateId: z.string().optional().describe('The still to animate (image-to-video). Leave it out for text-to-video. Use the id hub_generate_still returned.'),
@@ -206,7 +207,7 @@ export const TOOLS = {
     },
   },
   hub_plan: {
-    description: 'THE PLANNING STAGE — call this before writing film.js on any new film, and before rebuilding an existing one. NodeCut ships a small craft reference (docs/craft/: ten short notes on pacing, mediums, type, sound, camera, story and review). This tool does three things: (1) with only a brief it says which kind of film this is and WHICH FEW craft files to read — never read the whole folder; (2) with a plan, it validates it, scores it for slideshow risk, AND PRICES any generated video in it, so the person sees the cost before a single clip is made; (3) it saves plan.json into the project, which is what film.js is then built from. A plan must give every beat a MEDIUM (kinetic_type, diagram, image_to_video, text_to_video, motion_graphics, footage, chart) and one line of WHY. A film that puts the same medium on every beat is refused — that is the single clearest tell of an AI-generated video. TWO HARD RULES ABOUT STILLS: a film 12 s or longer where every picture beat is a still (footage) is refused — pick one beat and more and make them move, image_to_video when you already have the still and text_to_video when you do not, because a still that was already on screen is the cheapest beat in the film to animate; and more than three generated clips, or more than half the beats, is refused as a montage. Workflow: hub_plan({brief}) -> read the files it names -> hub_plan({plan}) -> fix what it flags -> build film.js from the saved plan.',
+    description: 'THE PLANNING STAGE — call this before writing film.js on any new film, and before rebuilding an existing one. NodeCut ships a small craft reference (docs/craft/: ten short notes on pacing, mediums, type, sound, camera, story and review). This tool does three things: (1) with only a brief it says which kind of film this is and WHICH FEW craft files to read — never read the whole folder; (2) with a plan, it validates it, scores it for slideshow risk, AND PRICES any generated video in it, so the person sees the cost before a single clip is made; (3) it saves plan.json into the project, which is what film.js is then built from. A plan must give every beat a MEDIUM (kinetic_type, diagram, image_to_video, text_to_video, motion_graphics, footage, chart) and one line of WHY. A film that puts the same medium on every beat is refused — that is the single clearest tell of an AI-generated video. TWO HARD RULES ABOUT STILLS: a film 12 s or longer where every picture beat is a still (footage) is refused — pick one beat and more and make them move, image_to_video when you already have the still and text_to_video when you do not, because a still that was already on screen is the cheapest beat in the film to animate; and more than three generated clips, or more than half the beats, is refused as a montage. Workflow: hub_plan({brief}) -> read the files it names -> hub_plan({plan}) -> fix what it flags -> build film.js from the saved plan. Saving a plan also draws the film\'s SHOT GRID (shotgrid.json + shotgrid.png) and pins every beat to a named cell; no still or clip can be generated until that image exists, and every beat draws inside its cell.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       brief: z.string().optional().describe('What the film is: "a 20s luxury brand film for a seasoning", "an explainer about wifi", "vertical reels for instagram". Used to pick the pipeline and the team files to read.'),
@@ -219,7 +220,7 @@ export const TOOLS = {
           name: z.string().optional().describe('Short name the timeline shows.'),
           t0: z.number().describe('Start in seconds.'),
           t1: z.number().describe('End in seconds.'),
-          medium: z.enum(['kinetic_type', 'diagram', 'image_to_video', 'text_to_video', 'motion_graphics', 'footage', 'chart', 'none']).describe('How this beat is BUILT. Vary it: three beats in a row on one medium reads as a slideshow. Use text_to_video or image_to_video when the beat needs REAL MOTION that cannot be drawn or typed — a place, a person, food, weather, a hand doing something. These two cost money per clip, so they are for beats that earn it, never as a filler background.'),
+          medium: z.enum(['kinetic_type', 'diagram', 'image_to_video', 'text_to_video', 'motion_graphics', 'footage', 'chart', 'none']).describe('How this beat is BUILT. Vary it: three beats in a row on one medium reads as a slideshow. kinetic_type is drawn in code by the cinematic rig (vhcine.js through VHGRID.gridCine) — camera, dust, bloom, flare, grain — so it costs nothing and its words are NEVER sent to a generation model. Use text_to_video or image_to_video when the beat needs REAL MOTION that cannot be drawn or typed — a place, a person, food, weather, a hand doing something. These two cost money per clip, so they are for beats that earn it, never as a filler background.'),
           description: z.string().optional().describe('What is on screen.'),
           why: z.string().describe('One line: what this beat is FOR. Required — a beat with no reason is decoration.'),
           payoff: z.string().optional().describe('What the viewer gets at the end of it.'),
@@ -279,9 +280,41 @@ export const TOOLS = {
       return [
         `Saved: ${r.file}`,
         planning.summary(r.file),
+        // Warnings survive the save: a plan that saves cleanly can still carry something the planner must fix (five hero
+        // beats, a moving beat with no still yet). They used to be shown only on a dry run, which is the run nobody uses.
+        r.warnings && r.warnings.length ? `Warnings:\n${r.warnings.map(w => '- ' + w).join('\n')}` : '',
+        // The image is what makes the grid a rule instead of a field in a JSON file. Rasterize it here, where a browser
+        // is available; the SVG is already on disk if this machine has none.
+        r.grid ? `Shotgrid: ${(await shotgrid.ensurePng(p.path)).ok ? shotgrid.GRID_PNG : shotgrid.GRID_SVG} in ${p.path} · ${r.grid.preset} · signature ${r.grid.signature}` : '',
         '',
-        'Build film.js from this plan: one function per beat, the medium it names, the payoff it promises. Then hub_live and let the user watch it — do NOT render.',
-      ].join('\n');
+        'Build film.js from this plan: one function per beat, the medium it names, the payoff it promises. Every beat draws through VHGRID.zone(), VHGRID.gridKinetic() or VHGRID.gridCine() with the cell the plan gave it — that is what the shotgrid is for. A kinetic_type beat is drawn by vhcine.js through gridCine, never generated. Then hub_live and let the user watch it — do NOT render.',
+      ].filter(Boolean).join('\n');
+    },
+  },
+  hub_shotgrid: {
+    description: 'THE SHOT GRID — the film\'s composition, drawn as an image and saved in the project (shotgrid.json + shotgrid.png). It cuts the frame into named cells (A1 … C3) and pins every beat to one of them, so the film has ONE locked composition instead of a new layout on every beat. THIS IS A HARD GATE: no still, no clip and no text-to-video is generated until this image exists and still matches plan.json. hub_plan creates it automatically when it saves a plan; call this tool to rebuild it after editing beats, or to read the current cell map before writing film.js.',
+    schema: {
+      project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
+      rebuild: z.boolean().optional().describe('Redraw the grid from the current plan.json. Do this after any beat change.'),
+      preset: z.enum(['thirds', 'cinematic']).optional().describe('thirds = 3×3 (default), cinematic = 4×3 for a wider film.'),
+    },
+    run: async a => {
+      const p = await resolve(a.project);
+      let st = await call('GET', `/api/project/${p.id}/shotgrid`);
+      if (!st.exists || a.rebuild || a.preset) {
+        try { st = await call('POST', `/api/project/${p.id}/shotgrid`, { preset: a.preset }, 240e3); }
+        catch (e) { return `Cannot build the shotgrid yet: ${e.message}`; }
+      }
+      const cells = (st.beats || []).map(b => `${b.id} ${b.cell}`).join(' · ');
+      return [
+        `Shotgrid: ${st.preset} · ${(st.beats || []).length} beats · signature ${st.signature}`,
+        `Image: ${st.image}${st.hasPng ? '' : '  (SVG — no browser was found to rasterize it)'}`,
+        `Cells: ${cells}`,
+        st.stale ? 'STALE: the beats changed after the grid was drawn. Run hub_shotgrid({project, rebuild:true}) before generating anything.' : 'In step with plan.json.',
+        st.issues && st.issues.length ? 'Issues: ' + st.issues.map(i => i.detail).join('; ') : '',
+        '',
+        'Every beat draws inside its cell: `VHGRID.zone(g, GRID, \'B2\', (g) => { … })` for a picture, `VHGRID.gridCine(g, GRID, \'B2\', { text, dur, preset }, t, { cine: VHCINE })` for a word beat (the cinematic rig), and `VHGRID.gridKinetic(...)` only as its fallback. All three clip to the cell, so nothing can spill. A beat that draws outside the grid is the bug this rule exists to catch.',
+      ].filter(Boolean).join('\n');
     },
   },
   hub_workspace: {
@@ -382,7 +415,8 @@ export const TOOLS = {
       const p = await resolve(a.project);
       const j = await call('POST', '/api/jobs', { project: p.id, mode: a.mode || 'partial', notes: a.notes, seconds: a.seconds, chunks: a.chunks, env: a.env, workers: a.workers, cmd: a.cmd, output: a.output, note: a.note, copyTo: a.copyTo, session: BY_AGENT });
       const head = `Job ${j.id} queued (position ${j.position}) · ${j.mode}${j.chunks ? ` · ${j.chunks.length} chunk${j.chunks.length === 1 ? '' : 's'} (${j.chunks.join(',')}) = ${j.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')}` : ''}` +
-        (j.ramNote ? `\n${j.ramNote} → Tell the user this in one sentence; never close the program yourself.` : '');
+        (j.ramNote ? `\n${j.ramNote} → Tell the user this in one sentence; never close the program yourself.` : '') +
+        (j.gridNote ? `\n${j.gridNote}` : '');
       if (j.needsApproval) return head + '\nThis is a custom command, so it does NOT run until the user approves it in NodeCut (Renders page: it shows the command with Approve / Cancel). Tell the user that now, in one sentence, then check with hub_job({id:"' + j.id + '", wait:true}).';
       if (!a.wait) return head + '\nWait with hub_job({id:"' + j.id + '", wait:true}).';
       return head + '\n' + await TOOLS.hub_job.run({ id: j.id, wait: true });
@@ -397,6 +431,7 @@ export const TOOLS = {
       const parts = [`Job ${j.id}: ${j.state}${j.state === 'running' ? ` ${Math.round((j.progress || 0) * 100)}%` : ''}${j.state === 'queued' && j.waiting ? ` (waiting: ${j.waiting})` : ''}`];
       if (j.output) parts.push(`Output: ${j.output} (v${j.version})${j.changedRanges ? ` · changed: ${j.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')}` : ''}${j.durationSec ? ` · took ${j.durationSec} s` : ''}`);
       if (j.ramNote && j.state !== 'done') parts.push(j.ramNote);
+      if (j.gridNote && j.state !== 'done') parts.push(j.gridNote);
       if (j.error) parts.push('Error: ' + j.error);
       if (j.log) parts.push('Log: ' + j.log);
       if (j.state === 'done') parts.push('The user checks the new version in NodeCut with "Watch only the changes"; do not re-review the whole film.');

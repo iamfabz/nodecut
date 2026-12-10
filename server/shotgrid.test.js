@@ -1,0 +1,156 @@
+// Tests for shotgrid.js — the gate between "a plan" and "money spent". A missing, stale or beat-less grid must refuse,
+// and the refusal must say what to do next.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { build, write, persist, read, status, requireGrid, auditSource, GRID_FILE, GRID_SVG, GRID_PNG } from './shotgrid.js';
+
+function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'nc-shotgrid-')); }
+
+const plan = (over = {}) => ({
+  title: 'A test film',
+  duration: 9,
+  beats: [
+    { id: 'b1', t0: 0, t1: 3, medium: 'kinetic_type', why: 'open', name: 'open' },
+    { id: 'b2', t0: 3, t1: 6, medium: 'image_to_video', why: 'move', name: 'move' },
+    { id: 'b3', t0: 6, t1: 9, medium: 'diagram', why: 'explain', name: 'explain' },
+  ],
+  ...over,
+});
+
+test('build() pins every beat and carries a signature', () => {
+  const rec = build(plan());
+  assert.equal(rec.beats.length, 3);
+  for (const b of rec.beats) assert.match(b.cell, /^[A-C][1-3]$/);
+  assert.match(rec.signature, /^[0-9a-f]{8}$/);
+  assert.equal(rec.issues.length, 0);
+  assert.equal(rec.preset, 'thirds');
+});
+
+test('build() is deterministic: the same plan always gives the same signature', () => {
+  assert.equal(build(plan()).signature, build(plan()).signature);
+});
+
+test('write() puts a JSON record and a real image on disk', () => {
+  const dir = tmp();
+  const rec = write(dir, plan());
+  assert.ok(fs.existsSync(path.join(dir, GRID_FILE)));
+  const svg = fs.readFileSync(path.join(dir, GRID_SVG), 'utf8');
+  assert.ok(svg.startsWith('<svg '));
+  assert.ok(svg.includes('b1'));
+  const stored = read(dir);
+  assert.equal(stored.signature, rec.signature);
+  assert.equal(stored.beats.length, 3);
+});
+
+test('building a grid for an older plan writes the cells back into plan.json', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));   // planned before the rule: no cells
+  const rec = write(dir, plan());
+  const back = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'));
+  assert.equal(back.grid.signature, rec.signature);
+  assert.equal(back.grid.preset, 'thirds');
+  for (let i = 0; i < back.beats.length; i++) assert.equal(back.beats[i].grid.cell, rec.beats[i].cell);
+  // and it stays in step: the signature covers cells, not plan.grid
+  assert.equal(status(dir).stale, false);
+});
+
+test('status() reports a fresh grid as in step', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const st = status(dir);
+  assert.equal(st.exists, true);
+  assert.equal(st.stale, false);
+  assert.ok(st.image.endsWith(GRID_SVG));
+  assert.equal(st.issues.length, 0);
+});
+
+test('a beat changed after the grid was drawn makes it stale', () => {
+  const dir = tmp();
+  const first = plan();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(first));
+  write(dir, first);
+  const moved = plan();
+  moved.beats[1].t0 = 2.5;
+  moved.beats[1].t1 = 6.5;
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(moved));
+  const st = status(dir);
+  assert.equal(st.stale, true);
+  assert.notEqual(st.signature, st.current);
+});
+
+test('requireGrid refuses with instructions when there is no plan', () => {
+  const dir = tmp();
+  assert.throws(() => requireGrid(dir), (e) => e.code === 409 && /hub_plan/.test(e.message));
+});
+
+test('requireGrid refuses when the plan exists but no grid does', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  assert.throws(() => requireGrid(dir), (e) => e.code === 409 && /hub_shotgrid/.test(e.message));
+});
+
+test('requireGrid refuses a stale grid and names the rebuild', () => {
+  const dir = tmp();
+  const first = plan();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(first));
+  write(dir, first);
+  const moved = plan();
+  moved.beats.push({ id: 'b4', t0: 9, t1: 12, medium: 'chart', why: 'more' });
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(moved));
+  assert.throws(() => requireGrid(dir), (e) => e.code === 409 && /out of date/.test(e.message) && /rebuild/.test(e.message));
+});
+
+test('requireGrid passes once the grid matches the plan, and names the image', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const st = requireGrid(dir);
+  assert.equal(st.exists, true);
+  assert.ok(st.image);
+});
+
+test('a grid missing a beat is refused, not silently filled', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  const rec = build(plan());
+  rec.beats = rec.beats.filter(b => b.id !== 'b2');       // hand-damaged grid
+  persist(dir, rec);
+  assert.throws(() => requireGrid(dir), (e) => e.code === 409 && /does not cover every beat/.test(e.message));
+});
+
+test('auditSource: a film that never loads the grid fails the lint', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const bad = auditSource('function beatOne() { g.fillRect(0, 0, 10, 10); }', plan(), rec.grid);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.issues.some(i => i.kind === 'no_grid'));
+});
+
+test('auditSource: naming the beats and a cell is enough to pass', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const src = `import { zone } from './vhgrid.js';\nfunction b1(){ zone(g, GRID, 'A1', () => {}); }\nfunction b2(){ zone(g, GRID, 'B2', () => {}); }\nfunction b3(){ zone(g, GRID, 'C3', () => {}); }`;
+  const good = auditSource(src, plan(), rec.grid);
+  assert.equal(good.ok, true, JSON.stringify(good.issues));
+  assert.equal(good.usesGrid, true);
+  assert.ok(good.cellHits >= 1);
+});
+
+test('auditSource: a film that names no cell is caught even when it imports the grid', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const src = `import './vhgrid.js';\n// b1 b2 b3\n`;
+  const r = auditSource(src, plan(), rec.grid);
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some(i => i.kind === 'no_cells'));
+});

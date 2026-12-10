@@ -81,6 +81,13 @@ For `kinetic_type`, the type *is* the image, so:
 - push the picture behind it almost to black so it reads as texture, not as a competing subject,
 - give each word its own arrival, so the beat assembles instead of appearing.
 
+Draw it with the cinematic rig, not as flat type: `VHGRID.gridCine(g, GRID, cell, { text, dur, preset }, t, { cine: VHCINE })`.
+It builds the beat the way an image-to-video clip is built — a camera pushing through a lit world, dust at two depths,
+bloom, a channel split, an anamorphic flare, a blade of light, grain and a cut — but in code, for nothing, and as a pure
+function of `t`. Presets are the shorthand: `push` (the house move), `slam` (a one-word hit), `quiet` (the type breathes,
+nothing else moves), `hold` (a card that just sits there). **Never send text to a generation model**: the rig exists so
+the words are drawn, not bought.
+
 ## Accessibility
 
 - Minimum contrast **WCAG AA** against what is actually behind it, not against black.

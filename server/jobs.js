@@ -11,6 +11,7 @@ import { config } from './config.js';
 import { project, rescanProject } from './scan.js';
 import { guardState, guardTrack, guardUntrack } from './guard.js';
 import { ramHogsNow, ramNote } from './ramhogs.js';
+import { planOf, read as readShotgrid, auditSource } from './shotgrid.js';
 import { vhDir, list as listNotes, update as updateNote } from './notes.js';
 import { DATA_DIR, HUB_DIR, readJson, readVersionList, writeJson, run, TOOLS, now, pLimit, refersToHub, isInside } from './util.js';
 import { audioOf } from './live.js';
@@ -74,6 +75,25 @@ export async function recipe(p) {
 
 const merge = rs => { const s = rs.slice().sort((a, b) => a[0] - b[0]), o = []; for (const [a, b] of s) { const l = o[o.length - 1]; if (l && a <= l[1] + 1e-6) l[1] = Math.max(l[1], b); else o.push([a, b]); } return o; };
 
+// ---------- the shot-grid lint at queue time
+// A film saved from a plan is supposed to draw every beat through the grid. This reads the film's source and says
+// whether it does. It is a NOTE on the job, never a refusal: a film with no plan.json predates the rule and renders
+// exactly as before, and a text check must never block a picture that is already written.
+const FILM_SOURCES = ['film.js', 'src/film.js', 'scene.js', 'film.mjs'];
+function gridNote(p) {
+  try {
+    const plan = planOf(p.path);
+    if (!plan) return null;                       // grandfathered: no plan, no grid, no complaint
+    const rec = readShotgrid(p.path);
+    if (!rec) return 'No shotgrid for this film yet — hub_shotgrid({project}) draws it from plan.json. Stills and clips stay refused until it exists.';
+    const src = FILM_SOURCES.map(f => path.join(p.path, f)).find(f => fs.existsSync(f));
+    if (!src) return null;
+    const a = auditSource(fs.readFileSync(src, 'utf8'), plan, rec.grid);
+    if (a.ok) return null;
+    return 'Shot grid: ' + a.issues.map(i => i.detail).join('; ') + ' — every beat should draw through VHGRID.zone(), VHGRID.gridKinetic() or VHGRID.gridCine().';
+  } catch { return null; }
+}
+
 // ---------- create
 export async function create(body) {
   const p = project(body.project); if (!p) throw Object.assign(new Error('Project not found: ' + body.project), { code: 404 });
@@ -108,6 +128,8 @@ export async function create(body) {
   }
   // big programs holding RAM (an Android emulator can take 8 GB of 16): hub_render tells Claude, Claude tells the user
   job.ramNote = ramNote(await ramHogsNow().catch(() => []), guardState().ramAvailMB);
+  // and the composition lint: does the film actually draw through its shot grid?
+  job.gridNote = gridNote(p);
   // Check after the awaits too: simultaneous clicks from two windows must not queue the same film twice.
   if (jobs.some(j => j.project === p.id && (['queued', 'running'].includes(j.state) || executing.has(j.id)))) {
     throw Object.assign(new Error('This project already has a render queued or running.'), { code: 409 });

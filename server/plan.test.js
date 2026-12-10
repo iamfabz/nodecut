@@ -62,6 +62,18 @@ test('mediums and taste are never skipped: a film always chooses a medium and co
   }
 });
 
+test('composition is never skipped either: every film draws inside the shot grid', () => {
+  for (const brief of ['a brand film', 'an explainer', 'reels', 'a logo sting', '']) {
+    assert.ok(route(brief).read.includes('composition.md'), `${brief || '(no brief)'} must read composition.md`);
+  }
+});
+
+test('a plan with several hero moments is warned: a film has one hero, and the centre is spent on it', () => {
+  const many = { ...GOOD, beats: GOOD.beats.map((b, i) => i < 3 ? { ...b, hero_moment: true } : b) };
+  const v = validate(many);
+  assert.ok(v.warnings.some((w) => /hero_moment/.test(w)), JSON.stringify(v.warnings));
+});
+
 test('a film with sound always gets the sound notes', () => {
   assert.ok(route('a brand film with music').read.includes('sound.md'));
   assert.ok(route('a luxury trailer, no voiceover, score').read.includes('sound.md'));
@@ -130,6 +142,22 @@ test('save writes a good plan and read() gives it back', () => {
   assert.equal(back.beats[2].medium, 'kinetic_type');
   assert.equal(back.duration, 18);
   assert.ok(back.score.verdict);
+});
+
+test('save pins every beat to a grid cell and draws the shotgrid image', () => {
+  const dir = tmp();
+  const r = save(dir, GOOD);
+  assert.equal(r.ok, true, r.errors?.join('; '));
+  const back = read(dir);
+  // the grid is part of the saved plan, not something the film is trusted to invent later
+  for (const b of back.beats) assert.match(b.grid.cell, /^[A-C][1-3]$/, b.id);
+  assert.equal(back.grid.preset, 'thirds');
+  assert.match(back.grid.signature, /^[0-9a-f]{8}$/);
+  assert.ok(fs.existsSync(path.join(dir, 'shotgrid.json')));
+  assert.ok(fs.existsSync(path.join(dir, 'shotgrid.svg')));
+  const svg = fs.readFileSync(path.join(dir, 'shotgrid.svg'), 'utf8');
+  for (const b of back.beats) assert.ok(svg.includes(b.id), b.id);
+  assert.match(summary(dir), /Grid: thirds 9 cells/);
 });
 
 test('save(force) writes a refused plan when the agent is told to override', () => {

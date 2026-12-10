@@ -154,6 +154,7 @@ export function createRenderButton(p, { notes }) {
       try { if (copyTo) { localStorage.setItem('vh-copyto-' + id, copyTo); localStorage.setItem('vh-copyto-last', copyTo); } else localStorage.removeItem('vh-copyto-' + id); } catch { }
       show(); toast(mode === 'partial' ? `Partial render queued: ${job.chunks?.length || ''} chunks` : mode === 'preview' ? 'Preview render queued' : 'Full render queued');
       if (job.ramNote) toast(job.ramNote);
+      if (job.gridNote) toast(job.gridNote);
     } catch (e) { toast('Could not start render: ' + e.message, true); }
   }
   btn.onclick = async () => {

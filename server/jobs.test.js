@@ -26,7 +26,7 @@ function harness(platform = {}) {
     fs: { existsSync: file => files.has(file), mkdirSync: dir => files.add(dir), statSync: () => ({ mtimeMs: 100 }),
       readdirSync: dir => [...files].filter(file => path.dirname(file) === dir).map(file => path.basename(file)),
       renameSync: (a, b) => { if (files.has(b)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); for (const x of [...files]) if (x === a || x.startsWith(a + path.sep)) { files.delete(x); files.add(b + x.slice(a.length)); } },   // like Windows: never onto an existing name
-      writeFileSync: file => files.add(file), appendFileSync() {}, copyFileSync: (a, b) => files.add(b),
+      writeFileSync: file => files.add(file), appendFileSync() {}, copyFileSync: (a, b) => files.add(b), readFileSync: () => '',
       createWriteStream: () => ({ write: value => log.push(String(value)), end() {} }),
       promises: { copyFile: async (a, b) => files.add(b) } },
     path, spawn, randomUUID, DATA_DIR: path.join(base, 'data'), TOOLS: { node: 'node', ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' },
@@ -42,6 +42,8 @@ function harness(platform = {}) {
     readVersionList: file => { const j = file.endsWith('project.json') ? { render: { workers } } : (file.endsWith('manifest.json') ? { dur: 2 } : []); return Array.isArray(j) ? j : (Array.isArray(j?.versions) ? j.versions : []); },
     writeJson() {}, config: () => ({ maxParallelRenders: maxParallel, render: { encoder } }), ENCODERS, LABELS, PROBE_ORDER, encoderEnv, project: id => projects.get(id),
     guardState: () => guard, guardTrack: () => { }, guardUntrack: () => { }, ramHogsNow: async () => [], ramNote: () => null,
+    // the shot-grid lint: no plan by default, so every existing test renders exactly as before
+    planOf: () => null, readShotgrid: () => null, auditSource: () => ({ ok: true, issues: [] }),
     vhDir: p => path.join(p.path, '.nodecut'), listNotes: () => [], updateNote() {},
     linkOutput: () => null, rescanProject: async () => {}, now: () => new Date().toISOString(),
     pLimit: async (items, n, fn) => Promise.all(items.map(fn)), pickFolderWin() {},
@@ -73,6 +75,25 @@ test('studio honors one requested worker and tracks concatenation and audio phas
   const mux = h.children.at(-1); assert.ok(mux.args.includes('--mux')); assert.equal(h.get(job.id).phase, 'audio');
   await h.close(mux); assert.equal(h.get(job.id).state, 'done'); assert.equal(h.executing.size, 0);
   assert.ok(h.get(job.id).phaseSeconds.render >= 0); assert.ok(h.get(job.id).phaseSeconds.audio >= 0);
+});
+
+test('a planned film that ignores its shot grid is flagged on the job, and still renders', async () => {
+  const h = harness({
+    planOf: () => ({ beats: [{ id: 'b1' }, { id: 'b2' }] }),
+    readShotgrid: () => ({ grid: { cells: [{ id: 'A1' }, { id: 'B2' }] } }),
+    auditSource: () => ({ ok: false, issues: [{ kind: 'no_grid', detail: 'film.js never loads vhgrid.js' }] }),
+  });
+  h.files.add(path.join(h.projects.get('p1').path, 'film.js'));
+  const job = await h.create({ project: 'p1', mode: 'full' });
+  assert.match(job.gridNote, /never loads vhgrid/);
+  assert.ok(h.get(job.id));                                // a note, never a refusal: the job is in the queue
+});
+
+test('a film with no plan.json is grandfathered: no grid note, no change', async () => {
+  const h = harness();
+  h.files.add(path.join(h.projects.get('p1').path, 'film.js'));
+  const job = await h.create({ project: 'p1', mode: 'full' });
+  assert.equal(job.gridNote, null);
 });
 
 test('concurrent submissions for the same project queue only one job', async () => {

@@ -38,8 +38,9 @@ that one guarantee.
 | | |
 |---|---|
 | **A film is code** | `renderOut(t)` draws second `t`. No clock, no unseeded randomness, no state between frames. Seeking, frame stepping and chunked re-renders all agree. |
-| **Craft notes route the plan** | Ten short notes on pacing, mediums, type, sound, camera and review. A brief picks the three or four that matter. |
+| **Craft notes route the plan** | Twelve short notes on pacing, mediums, composition, type, sound, camera and review. A brief picks the three or four that matter. |
 | **A plan is checked** | Every beat names a **medium** and says **why it exists**. A plan that puts one medium on every beat is refused before a single frame is written. |
+| **The composition is locked first** | Saving a plan draws a shot grid — one frame, named cells, every beat pinned to one — and no still or clip is bought until that image exists and still matches the plan. |
 | **The agent lives here** | Talk to OpenCode inside the film's review page. It remembers the film across restarts and other projects. |
 | **Quality on the way out** | Render at the project's own size, at 1080p (upscaling a smaller master with lanczos), or at a smaller 720p copy for a quick look — each with its own estimated time before you commit. |
 
@@ -48,14 +49,19 @@ that one guarantee.
 **Plan**
 - **A brief on every film** — the New film dialog asks what the film is *for*, not just what to call it. The brief is
   required, saved to the project, and read by the agent as the starting point.
-- **A craft reference** — ten short notes in `docs/craft/` covering pacing, per-beat mediums, typography, sound, camera
-  vocabulary, story structure and self-review. Your brief routes to the three or four that apply, so the agent reads a
-  page instead of a library.
+- **A craft reference** — twelve short notes in `docs/craft/` covering pacing, per-beat mediums, composition,
+  typography, sound, camera vocabulary, story structure and self-review. Your brief routes to the three or four that
+  apply, so the agent reads a page instead of a library.
 - **The slideshow gate** — a plan is scored on seven axes before it is built: repetition, decorative-only visuals, weak
   motion, weak shot intent, typography overreliance, unsupported cinematic claims, and **media variety** (three beats in
   a row on one medium is refused). Every problem it reports comes with the fix.
 - **Per-beat mediums** — kinetic type, diagram, image-to-video, motion graphics, footage, chart. Choosing per beat is what
   stops a film looking like a template.
+- **The shot list** — the beats only, in order: medium, time, cell, prompt and cost for each one. Unused cells are left
+  out entirely, so a six-beat film reads as six shots, not a grid with three holes in it.
+- **The shot grid** — saving a plan cuts the frame into named cells (A1 … C3) and pins every beat to one. A still or a
+  clip is refused until `shotgrid.png` exists and still matches `plan.json`; a grid drawn before the beats changed is
+  refused exactly like a missing one.
 
 **Make**
 - **Live preview, no render** — plays from the page itself, frame-accurate, with sound, scenes and narration on a
@@ -63,6 +69,9 @@ that one guarantee.
 - **Craft library** — one deterministic set of primitives (27 easing curves, keyframe tracks, beat pulses, transitions,
   scrim/vignette/grain/letterbox, kinetic type) so every film does not start from zero. A test forbids `Date.now`,
   `new Date` and `Math.random` in it.
+- **Cinematic type, drawn not bought** — a word beat gets a camera pushing through a lit world, dust at two depths,
+  bloom, a channel split, an anamorphic flare, a blade of light and a cut, all in code. The same move an image-to-video
+  model sells, at $0, still a pure function of `t` and still inside its grid cell.
 - **Generated media** — a still or a clip from a model, baked into sprite atlases so the film can still seek inside it.
   Behind four gates: off by default, the price on screen before the submit, a daily cap, and a one-still tunnel that
   closes at submit.
@@ -124,8 +133,26 @@ Each step leaves a file in the project, so the thinking survives the chat:
 |---|---|
 | `BRIEF.md` | what the film is for, in your words |
 | `plan.json` | the beats: medium, why, camera, payoff — scored before it is built |
+| `shotgrid.json` / `shotgrid.png` | the locked composition: every beat pinned to a cell, required before any generation |
 | `AGENT.md` | the film's conversation with the agent, across restarts |
 | `film.js` | the film itself, as code |
+
+## The shot list
+
+A film is planned as beats before it is written. Each beat names its medium, its time, the cell it draws in and one line
+of why, so the whole film can be read and costed before a frame exists. The list shows only the beats that exist, in
+order — no empty slots to pad it out, no grid with holes in it.
+
+![The shot list for a 15-second film: six beats in order, three generated clips and three code beats, with the production table underneath](docs/screenshots/shot-list.png)
+
+_A 15-second UGC perfume film. Three beats are image-to-video and three are drawn in code at $0; the table carries the
+prompt and the cost of each one. The face, the spray and the bottle were made with DeepInfra FLUX, the type with the
+cinematic rig._
+
+Saving a plan also draws the film's **shot grid**: the frame cut into named cells (A1 … C3) with every beat pinned to
+one. No still and no clip can be generated until that image exists and still matches `plan.json` — a grid drawn before
+the beats changed is refused exactly like a missing one. The grid is what stops a film re-inventing its layout on every
+beat, and it is what every generated plate has to fit.
 
 ## The slideshow gate
 

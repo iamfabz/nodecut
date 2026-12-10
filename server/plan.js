@@ -13,13 +13,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scorePlan, gate, checkVariation, MEDIA, GENERATED_MEDIA } from '../engine-hooks/vhrisk.js';
+import * as shotgrid from './shotgrid.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const TEAM_DIR = path.join(HERE, '..', 'docs', 'craft');
 
 // ---- routing: "what am I making" -> "which files to read" ------------------------------------------------
 // Two files are never optional: a film chooses a medium per beat, and it commits to a look before anything else.
-const ALWAYS = ['mediums.md', 'taste.md'];
+const ALWAYS = ['mediums.md', 'taste.md', 'composition.md'];
 
 // Each entry: how to recognise the job, and the craft files worth reading for it. Almost every film also wants pacing.
 const KINDS = [
@@ -154,6 +155,12 @@ export function validate(plan) {
   if (i2v.length && !plan.plates?.length) {
     warnings.push(`${i2v.length} image_to_video beat${i2v.length === 1 ? '' : 's'} (${i2v.map((b) => b.id).join(', ')}) animate a still, and no still is recorded yet. Make the plate with hub_generate_still first, then animate it — a beat written against a clip that does not exist is a hole in the render.`);
   }
+  // One hero moment, and it is the centre of the grid. More than one and the centre stops meaning anything — five beats
+  // forced into B2 is how a grid ends up doing no work at all.
+  const heroes = beats.filter((b) => b.hero_moment);
+  if (heroes.length > 1) {
+    warnings.push(`${heroes.length} beats are marked hero_moment (${heroes.map((b) => b.id).join(', ')}). A film has ONE hero: keep the beat the film is for and clear the flag on the rest, or the centre cell holds five shots and stops being the centre.`);
+  }
   return { ok: errors.length === 0, errors, warnings };
 }
 
@@ -192,9 +199,22 @@ export function save(folder, plan, opts = {}) {
     score: { average: g.score.average, verdict: g.score.verdict, dimensions: g.score.dimensions },
   };
   const dir = projectDir(folder);
+  // The shot grid is assigned HERE, once, and saved with the plan. It is not a suggestion the film may ignore: the
+  // image is drawn from these cells, and every generation entry point refuses to run without it. Assigning it in the
+  // planner (rather than asking the agent for cells) is what makes the rule apply to every film, including old ones.
+  const rec = shotgrid.build(out, { preset: plan.grid?.preset || plan.preset });
+  out.beats = out.beats.map((b, i) => ({
+    ...b,
+    grid: { cell: rec.beats[i].cell, anchor: rec.beats[i].anchor, valign: rec.beats[i].valign },
+  }));
+  out.grid = { preset: rec.preset, signature: rec.signature, cells: rec.grid.cells.length, image: shotgrid.GRID_PNG };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, PLAN_FILE), JSON.stringify(out, null, 2) + '\n');
-  return { ok: true, written: true, file: path.join(dir, PLAN_FILE), score: g.score, warnings: v.warnings };
+  shotgrid.persist(dir, rec);
+  return {
+    ok: true, written: true, file: path.join(dir, PLAN_FILE), score: g.score, warnings: v.warnings,
+    grid: { preset: rec.preset, signature: rec.signature, image: path.join(dir, shotgrid.GRID_SVG), beats: rec.beats },
+  };
 }
 
 // read(folder) -> the saved plan, or null
@@ -274,6 +294,13 @@ export function summary(planOrFolder) {
   const gen = plan.beats.filter((b) => GENERATED_MEDIA.includes(b.medium)).length;
   const still = plan.beats.filter((b) => STILL_MEDIA.includes(b.medium)).length;
   if (still) lines.push(`Picture beats: ${still} still, ${gen} moving.${gen === 0 ? ' A still that never moves is a slideshow.' : ''}`);
+  // The composition map sits with the verdict, because it is part of the plan and not a detail of the build.
+  if (plan.grid) {
+    const map = plan.beats.map((b) => `${b.id} ${(b.grid && b.grid.cell) || '-'}`).join(' · ');
+    lines.push(`Grid: ${plan.grid.preset} ${plan.grid.cells || ''} cells · ${map}`);
+  } else if (plan.beats.length) {
+    lines.push('Grid: none yet — saving the plan creates the shotgrid image every beat must follow.');
+  }
   // The price sits with the verdict, because it is part of deciding whether to build the plan, not a footnote to it.
   const price = priceLine(pricePlan(plan));
   if (price) lines.push(price);

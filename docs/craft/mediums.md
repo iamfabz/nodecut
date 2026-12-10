@@ -93,7 +93,8 @@ beat written against a clip that does not exist is a hole in the render.
 Ask these in order:
 
 1. **Is the point of this beat a word?** → `kinetic_type`. The line *is* the image; do not put a clip behind it and call
-   that a design.
+   that a design. Draw it with `VHGRID.gridCine` + `vhcine.js` (camera, dust, bloom, flare, grain), not flat type and
+   never a generated clip: the rig is free and the words are never sent to a model.
 2. **Is the point a number or a comparison?** → `chart`. Two bars prove a claim in half a second; a portrait never does.
 3. **Is the point how something works, or what it is made of?** → `diagram` or `motion_graphics`.
 4. **Is the point something real moving — heat, steam, liquid, a hand, a place?** → `image_to_video` if you already have

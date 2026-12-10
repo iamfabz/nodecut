@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <title>New film</title>
 <style>
+  /* The house face: Montserrat, the bundled ad face vhcine.js asks for first. A film is self-contained, so the font
+     travels in the film folder; without it the rig falls back to Futura / Avenir Next / Helvetica. */
+  @font-face {
+    font-family: 'Montserrat';
+    src: url('montserrat-var.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: block;
+  }
   html, body { margin: 0; background: #000; overflow: hidden; }
   /* the canvas keeps its fixed size (1920x1080); the page only scales it to fit when you open it in a browser */
   canvas { display: block; width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; margin: auto; }

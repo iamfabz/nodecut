@@ -99,7 +99,7 @@ function sizeOf(p, rc, page) {
 
 const rootOf = p => p.studio || p.path;   // where the page's files are served from
 // a film may import these from its own folder, or get NodeCut's copy (see serve())
-const HOOK_RE = /^(vhcraft|vhatlas)\.js$/;
+const HOOK_RE = /^(vhcraft|vhatlas|vhcine)\.js$/;
 async function studioInfo(p) {
   const engine = read(path.join(p.studio, 'engine', 'runtime.js'));
   if (!engine.includes('window.renderOut')) return { ok: false, reason: 'The studio engine (engine/runtime.js) does not define window.renderOut.' };
@@ -136,9 +136,9 @@ export function serve(req, res, p, rel) {
   let f = path.resolve(base, decodeURIComponent(rel || 'index.html'));
   if (!isInside(f, base)) { res.writeHead(403); return res.end(); }
   let st; try { st = fs.statSync(f); } catch { }
-  // The craft library and the atlas loader ship with NodeCut. A film that has its own copy of one uses it (that is a
-  // normal project file, and a render opened over file:// needs it there); without one it is served from engine-hooks/,
-  // so a live preview can `import('./vhcraft.js')` without anything being copied into the film.
+  // The craft library, the cinematic type rig and the atlas loader ship with NodeCut. A film that has its own copy of
+  // one uses it (that is a normal project file, and a render opened over file:// needs it there); without one it is
+  // served from engine-hooks/, so a live preview can `import('./vhcraft.js')` without anything being copied into the film.
   if (!st && HOOK_RE.test(path.basename(f))) {
     const lib = path.join(HUB_DIR, 'engine-hooks', path.basename(f));
     try { st = fs.statSync(lib); f = lib; } catch { }

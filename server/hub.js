@@ -33,6 +33,7 @@ import * as edit2d from './edit2d.js';
 import * as soundEdit from './soundedit.js';
 import * as tweaksApi from './tweaks.js';
 import * as contactSheet from './contactsheet.js';
+import * as shotgrid from './shotgrid.js';
 import * as gen from './gen.js';
 import * as genapi from './genapi.js';
 import * as editorV1 from './editor-v1.js';
@@ -739,6 +740,7 @@ soundEdit.routes(route, readBody);
 jobs.routes(route, readBody);
 media.routes(route, allowedFile);
 contactSheet.routes(route, project, live, +(process.env.NODECUT_PORT || config().port || 7788));
+shotgrid.routes(route, project, readBody);
 genapi.routes(route, project, readBody, +(process.env.NODECUT_PORT || config().port || 7788));
 elevenlabs.routes(route, project, readBody);
 gen.routes(route, project, readBody);   // after genapi: /api/gen/config is not a project id

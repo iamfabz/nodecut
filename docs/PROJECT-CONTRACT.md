@@ -17,6 +17,41 @@ Claude copies for a new film.
 | Narration row, captions, "narration at that moment" in notes | `words.json` / `.srt` (§5.2) |
 | Sound layers, mute/solo, per-layer levels | stem WAVs (§5.3) |
 | Scene editor / 2D layers editor | the optional engine hooks (§5.4) |
+| Generate a still or a clip (spends money) | a saved `plan.json` and its `shotgrid.json` + image (§0) |
+
+## 0. The shot grid (required before anything is generated)
+
+A film is composed once, not once per beat. So every NodeCut film has a **shot grid**: the frame cut into named cells
+(rows are letters, columns numbers — `A1` top-left, `C3` bottom-right), an image of that grid on disk, and one cell
+pinned to every beat. It is a hard rule, not advice:
+
+1. **A plan creates the grid.** `hub_plan` saving `plan.json` assigns a cell to every beat (`grid: { cell, anchor,
+   valign }`) and writes `shotgrid.json` + `shotgrid.svg`, then rasterizes `shotgrid.png`. A hero beat goes to `B2`
+   (the centre); the rest walk the grid so no three beats in a row land in the same cell.
+2. **Nothing is generated before the image exists.** `makePlate`, `makeT2V`, `makeClip`, `makePVideo` and the routes
+   behind them call `requireGrid()` (`server/shotgrid.js`). A missing grid, a missing image, a grid that no longer
+   matches `plan.json`, or a beat with no cell is refused with a 409 that names the fix — never silently skipped.
+3. **The grid is checked, not trusted.** `shotgrid.json` stores a signature of the grid and every beat's cell and
+   timing. Edit the plan and the signature stops matching: generation is refused until `hub_shotgrid({rebuild:true})`
+   redraws it.
+4. **Every beat draws through the grid**, kinetic type included:
+   ```js
+   const VHGRID = (await import('./vhgrid.js')).VHGRID;
+   const GRID = VHGRID.buildGrid({ w: 1920, h: 1080 });      // or the saved plan's preset
+   VHGRID.zone(g, GRID, 'B2', (gg, cell) => { /* picture */ });          // clipped to the cell
+   VHGRID.gridKinetic(g, GRID, 'B2', words, t, { craft: C });            // type sized to fit, clipped to the cell
+   VHGRID.gridCine(g, GRID, 'B2', { text, dur }, t, { cine: VHCINE });   // the cinematic type shot, clipped to the cell
+   ```
+   `zone()`, `gridKinetic()` and `gridCine()` clip the canvas to the cell, so a beat physically cannot spill into its
+   neighbour. A word beat is drawn by the cinematic rig (§5.6.1), never generated. The film lint (`auditSource`) runs
+   when a render is queued: a film that never loads `vhgrid.js` is reported, and so is a plan beat the code never names.
+
+The image is what a person opens to see the film's composition before a penny is spent. `hub_shotgrid` rebuilds it,
+lists the cell map, and says whether it is in step with the plan.
+
+The files live in the project folder and travel with it: `plan.json`, `shotgrid.json`, `shotgrid.svg`, `shotgrid.png`.
+A film that predates this rule and has no `plan.json` is grandfathered — it still plays and renders exactly as before,
+but nothing new is generated for it until it is planned, because there is no grid to generate into.
 
 ## 1. What makes a folder a project
 
@@ -213,6 +248,35 @@ with `const { VHCRAFT } = await import('./vhcraft.js')` inside its async bootstr
 Everything in it obeys §2: no clock, no unseeded random, nothing carried between frames — a test greps the source to
 keep it that way. Any page can use it; a page that does not is unaffected.
 
+### 5.6.1 Cinematic type (`vhcine.js`, `VHGRID.gridCine`) — the default for a word beat
+A word that fades in on a flat background looks like a slide. A generated clip of the same word looks filmed, because it
+has a camera, a world the camera moves through, and a lens in front of it. `engine-hooks/vhcine.js` draws that instead of
+buying it, so **kinetic text is never sent to an image-to-video model**. The starter ships the module and a test fails if
+the two copies drift.
+
+`VHCINE.shot(g, opts, t)` draws a whole beat in local `(0,0)-(w,h)` — it does not clip. Inside a film, always go through
+the grid, which clips to the beat's cell first:
+
+```js
+// VHCINE is loaded like VHCRAFT: (await import('./vhcine.js')).VHCINE, before window.READY
+VHGRID.gridCine(g, GRID, 'B2', { text: 'SHE KNEW NOTHING.', t0: 3, dur: 2, preset: 'push' }, t, { cine: VHCINE });
+```
+
+| Layer | What it draws | Turn it off with |
+|---|---|---|
+| **world** | light pool, dust at two depths, the type rising word by word | `dust: false`, `ignite: false` |
+| **camera** | one object: push (`push`/`snap`/`drift`/`hold`), pan, gate weave, a hair of roll | `camera: 'hold'`, `weave: 0` |
+| **lens** | bloom, channel split, anamorphic flare, blade of light, vignette, grain, the cut | `bloom: false`, `chromatic: false`, `anamorphic: false`, `blade: false`, `vignette: false`, `grain: false`, `out: 'none'` |
+
+Presets (`push`, `slam`, `quiet`, `hold`) are moods; any explicit option overrides the preset. Every cue is a fraction of
+the beat, so a 1.2 s sting and a 6 s title keep the same shape (the fractions are the ones the accepted 2 s THE READER
+beat used, so a 2 s beat lands on the same frames). The type is fitted to 86% of the cell's width and 70% of its height,
+which leaves room for the 1.17 push without leaving the cell. `gridCine` falls back to `gridKinetic` if the rig is
+missing, so a film never breaks because a library was not loaded.
+
+Everything in it obeys §2: no clock, no unseeded random, one cached noise tile (a fixed image, not a frame-dependent
+value). A test draws the same second twice on a recording canvas and fails if the call lists differ.
+
 ### 5.7 Contact sheet (hub tool, no contract change)
 `hub_contact_sheet` (and `POST /api/contactsheet`) draws N frames of the live page into one labelled PNG in the
 project's `snaps/` folder, so an agent can *see* an edit without rendering. It needs only §2 — no render script at all —
@@ -247,8 +311,9 @@ const fly = GEN.get('20261116-ab12cd');
 if (fly) fly.drawFit(g, t - 4.0, 0, 0, W, H, 'cover');   // local second, not film second
 ```
 
-`vhatlas.js` and `vhcraft.js` are served from NodeCut's `engine-hooks/` when the film has no copy of its own, so a live
-preview can import them without anything being copied in. A film that renders over `file://` needs its own copy.
+`vhatlas.js`, `vhcraft.js` and `vhcine.js` are served from NodeCut's `engine-hooks/` when the film has no copy of its
+own, so a live preview can import them without anything being copied in. A film that renders over `file://` needs its
+own copy.
 
 `gen/` is in the live preview's reload skip list: a bake must never reload the page being edited. The default bake is
 15 fps at 480 px cells, 8×8 per sheet, capped at 600 frames — a 5 s clip is about 75 cells.

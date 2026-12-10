@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { config, saveConfig } from './config.js';
 import { DATA_DIR } from './util.js';
 import { add, fail, get, newId, plateDir, clipDir, rel, bakeClip, readAtlas, place, PLATE_DIR, CLIP_DIR, ATLAS_DIR } from './gen.js';
+import { assertGeneration } from './shotgrid.js';
 
 export const DEEPINFRA = 'https://api.deepinfra.com/v1/openai/images/generations';
 // DeepInfra's video models are on the inference endpoint, not the OpenAI-shaped one, and they answer with the mp4 inline
@@ -69,6 +70,9 @@ export function clipCost(pricing, { resolution = '480p', duration = 5 } = {}) {
 export async function makePlate(p, { prompt, model = genSettings().t2iModel, size = '1024x1024' }) {
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
+  // No shotgrid, no still. The grid is the composition the plate has to fit into, so it is drawn (and locked) before
+  // a single pixel is bought. See server/shotgrid.js.
+  assertGeneration(p);
   const key = keyOf('DEEPINFRA_API_KEY');
   if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
   const body = plateBody({ prompt, model, size });
@@ -117,6 +121,8 @@ export async function makeT2V(p, { prompt, resolution = '720p', orientation = 'l
   }
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
+  // text-to-video has no still to check, so the grid is the only thing that says where the shot belongs in the film
+  assertGeneration(p);
   const key = keyOf('DEEPINFRA_API_KEY');
   if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
   const body = t2vBody({ prompt, resolution, orientation, seed });
@@ -195,6 +201,7 @@ export function startTunnel(port, { bin = 'ngrok', timeoutMs = 30000 } = {}) {
 export async function makeClip(p, { prompt, plateId, plateFile, model = genSettings().i2vModel, duration = genSettings().duration, resolution = genSettings().resolution, aspect = '16:9', tunnelUrl }) {
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
+  assertGeneration(p);
   const key = keyOf('OPENROUTER_API_KEY');
   if (!key) throw Object.assign(new Error('No OpenRouter API key. Add one in Settings > Generation.'), { code: 403 });
   // i2v has a still to start from; t2v does not, and then there is no still to publish either
@@ -227,6 +234,7 @@ export const pvideoCost = (seconds = 5, resolution = '720p', draft = false) =>
 export async function makePVideo(p, { prompt, plateId, plateFile, duration = 5, resolution = '720p', draft = false, upsampling = false, tunnelUrl } = {}) {
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
+  assertGeneration(p);
   const key = keyOf('DEEPINFRA_API_KEY');
   if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
   const still = plateFile || (plateId && get(p, plateId)?.file) || null;
