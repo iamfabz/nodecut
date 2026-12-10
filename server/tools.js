@@ -10,6 +10,7 @@ import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_AL
 import * as planning from './plan.js';
 import * as shotgrid from './shotgrid.js';
 import { readBrief } from './brief.js';
+import { PVIDEO_MODEL, PVIDEO_MAX_SECONDS } from './genapi.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
 const BY_AGENT = { title: (readJson(path.join(DATA_DIR, 'config.json'), {}) || {}).agentName || 'Claude' };
@@ -110,18 +111,19 @@ export const TOOLS = {
     },
   },
   hub_generate_plate: {
-    description: 'Make a still with a text-to-image model (DeepInfra FLUX) and store it in the film\'s gen/ folder. It costs money: the tool refuses unless generation is switched on in Settings > Generation and today\'s spend is under the cap. HARD GATE: it also refuses until the film\'s shotgrid image exists (hub_shotgrid), because a still is made for a specific beat — the grid comes first. A still for image_to_video or a hero beat is FULL-FRAME: it fills the shot, so ask for a full-frame composition (subject in the frame, not a sticker on a background). A brand\'s product or logo is not invented from a prompt: if the film names a brand, use the real asset when the user has it, and never draw a logo in code.',
+    description: 'Make a still with a text-to-image model (DeepInfra FLUX) and store it in the film\'s gen/ folder. It costs money: the tool refuses unless generation is switched on in Settings > Generation and today\'s spend is under the cap. HARD GATE: it also refuses until the film\'s shotgrid image exists (hub_shotgrid), because a still is made for a specific beat — the grid comes first. A still for image_to_video or a hero beat is FULL-FRAME: it fills the shot, so ask for a full-frame composition (subject in the frame, not a sticker on a background). The plate is 1920x1080 (16:9) by default and the clip made from it inherits that shape; use aspect 9:16 only when the film is for Instagram/TikTok or another vertical social feed. A brand\'s product or logo is not invented from a prompt: if the film names a brand, use the real asset when the user has it, and never draw a logo in code.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       prompt: z.string().describe('What the still shows. Be specific: subject, light, lens, mood.'),
-      size: z.string().optional().describe('WIDTHxHEIGHT, default 1024x1024. A 1920x1080 film wants 16:9 or the film will crop it.'),
+      aspect: z.enum(['16:9', '9:16', '1:1']).optional().describe('Film shape: 16:9 (default, 1920x1080), 9:16 for vertical social (1080x1920), 1:1 for square.'),
+      size: z.string().optional().describe('WIDTHxHEIGHT. Omit it and the aspect decides: 16:9 is 1920x1080, 9:16 is 1080x1920.'),
     },
     run: async a => {
       const p = await resolve(a.project);
       const cfg = await call('GET', '/api/gen/config');
       if (!cfg.enabled) return 'Generation is off. Ask the user to switch it on in NodeCut > Settings > Generation (it spends money, so the tool will not do it for them).';
-      const r = await call('POST', `/api/gen/${p.id}/plate`, { prompt: a.prompt, size: a.size }, 240e3);
-      return `Made still ${r.id} in "${p.title}": ${r.file}\nPrompt: "${r.prompt}"\nDraw it in film.js with vhatlas.js: GEN.get('${r.id}').draw(g, 0, x, y, w, h) inside a full-frame beat, or animate it with hub_generate_clip.`;
+      const r = await call('POST', `/api/gen/${p.id}/plate`, { prompt: a.prompt, size: a.size, aspect: a.aspect }, 240e3);
+      return `Made still ${r.id} in "${p.title}": ${r.file}\nSize: ${r.size || '1920x1080'} (${r.aspect || '16:9'})\nPrompt: "${r.prompt}"\nDraw it in film.js with vhatlas.js: GEN.get('${r.id}').draw(g, 0, x, y, w, h) inside a full-frame beat, or animate it with hub_generate_clip (pass plateId ${r.id}).`;
     },
   },
   hub_generate_audio: {
@@ -158,39 +160,65 @@ export const TOOLS = {
     },
   },
   hub_generate_clip: {
-    description: 'Make a video clip and bake it into atlases the film can draw. HARD GATE: no clip is generated until the film\'s shotgrid image exists and matches plan.json (hub_shotgrid). A generated clip is FULL-FRAME by default: it is the shot, never a small inset in a cell, and the grid refuses a generated beat composed as one. Give plateId to animate an existing still (image-to-video); leave it out and describe the whole shot to generate it from text alone (text-to-video). Costs money per second and the price is shown before it submits. image-to-video is the normal way to make a moving beat: generate the still first with hub_generate_plate, then animate it, because you can see and pose the picture before spending money on motion. text-to-video has no picture to match, so a second text_to_video clip will not continue the first one — for a multi-shot idea, animate plates instead, and never invent a named product from text alone (a brand needs its real reference). The job runs for minutes, so this returns immediately with an asset id; the clip lands in gen/ when it finishes.',
+    description: 'Animate a still into a video clip and bake it into atlases the film can draw. HARD GATE: no clip is generated until the film\'s shotgrid image exists and matches plan.json (hub_shotgrid). A clip is ALWAYS image-to-video: pass the plateId from hub_generate_plate. Text-to-video is retired — a model inventing the picture produces shots that cannot match the film or each other. The default model is PrunaAI/p-video on DeepInfra: 1080p, 1–10 seconds, synchronous, so the clip is on disk and drawable when this returns. Pass beatId (or omit duration when the plan has exactly one image_to_video beat) and the clip length is that beat\'s t1 - t0 instead of a guessed 5 s. A clip is FULL-FRAME by default: it is the shot, never a small inset in a cell, and the grid refuses a generated beat composed as one. Costs money per second and the price is shown before it submits.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
-      plateId: z.string().optional().describe('The still to animate (image-to-video). Leave it out for text-to-video. Use the id hub_generate_plate returned.'),
-      prompt: z.string().describe('The motion, for image-to-video: which way the camera pushes, what changes, what the light does. Do NOT re-describe the picture — the plate already is the picture, and describing it again fights the model. For text-to-video: the whole shot, since there is no still to look at — subject, action, camera, light, mood.'),
-      duration: z.number().optional().describe('Seconds (default from Settings, usually 5).'),
-      resolution: z.string().optional().describe('480p (default, cheapest), 768p, 1080p, 2K. Price scales with it.'),
-      aspect: z.string().optional().describe('16:9 for a landscape film, 9:16 for vertical.'),
-      model: z.string().optional().describe('An OpenRouter video model id. Default heygen/heygen-video-1.'),
+      plateId: z.string().describe('The still to animate. Required: use the id hub_generate_plate returned. Text-to-video is retired, so there is no clip without a plate.'),
+      beatId: z.string().optional().describe('The plan beat this clip is for (b1, b2, …). Its t1 - t0 sets the length, clamped to 1–10 s, so the clip matches the edit.'),
+      prompt: z.string().describe('The motion only: which way the camera pushes, what changes, what the light does. Do NOT re-describe the picture — the plate already is the picture, and describing it again fights the model.'),
+      duration: z.number().optional().describe('Seconds, 1–10. Omit to use the beat length, then the setting (usually 5). A longer beat needs more than one clip.'),
+      resolution: z.enum(['720p', '1080p']).optional().describe('1080p (default, the studio spec) or 720p (half price, for a quick look).'),
+      aspect: z.string().optional().describe('Only for an explicitly named OpenRouter model. p-video has no aspect argument: the clip inherits the plate\'s shape, so make a 16:9 or 9:16 plate instead.'),
+      model: z.string().optional().describe(`Only when the user explicitly names another video model. Default ${PVIDEO_MODEL} (DeepInfra, image-to-video, synchronous). Any other model must be an OpenRouter image-to-video model and needs an OpenRouter key.`),
     },
     run: async a => {
       const p = await resolve(a.project);
       const cfg = await call('GET', '/api/gen/config');
       if (!cfg.enabled) return 'Generation is off. Ask the user to switch it on in NodeCut > Settings > Generation.';
-      // No still means text-to-video, and that goes to DeepInfra's cheap model rather than the OpenRouter queue: about two
-      // cents for five seconds and back in a few seconds, so a shot can be tried and thrown away. A still means the
-      // existing image-to-video path, which is the only one that can animate a specific picture.
-      if (!a.plateId) {
-        const t = await call('POST', `/api/gen/${p.id}/t2v`, { prompt: a.prompt, resolution: a.resolution, orientation: /9:16/.test(a.aspect || '') ? 'portrait' : 'landscape' }, 300e3);
-        return [
-          `Made a clip from text for "${p.title}": asset ${t.id}, 5s at ${t.resolution}, $${(+t.cost || 0).toFixed(4)}.`,
-          `It is on disk now (${t.file}) and drawn like any other clip — GEN.get('${t.id}') in film.js.`,
-          'It is a five-second shot; if the beat is longer, split it across more than one clip rather than stretching one.',
-          `For the next beat of the same idea, animate a plate instead: hub_generate_plate to make the still (or reuse this clip's last frame), then hub_generate_clip with its id. Two text_to_video clips share nothing — different subject, different light — and that reads as a montage, not a sequence.`,
-        ].join('\n');
+      if (!a.plateId) return [
+        'A clip needs a plate, and text-to-video is retired: every clip starts from a still you chose and can see.',
+        `1. hub_generate_plate { project: "${p.title}", prompt: <the picture, full-frame>, aspect: "16:9" }`,
+        '2. hub_generate_clip { plateId: <that id>, beatId: <the plan beat>, prompt: <only the motion> }',
+        'The plate sets the clip\'s shape: 16:9 is the default, 9:16 only when the film is for vertical social.',
+      ].join('\n');
+
+      // The beat is the clock. A plan already says how long each shot is; a static five seconds was making every clip
+      // the wrong length for its beat. If the caller names no beat, infer it only when the choice is unambiguous.
+      const plan = planning.read(p.path);
+      let beat = a.beatId ? (plan?.beats || []).find(b => b.id === a.beatId) : null;
+      if (a.beatId && !beat) return `No beat "${a.beatId}" in this film's plan.json. Run hub_plan first, or omit beatId to use the settings default.`;
+      if (!beat) {
+        const moving = (plan?.beats || []).filter(b => b.medium === 'image_to_video');
+        if (moving.length === 1) beat = moving[0];
       }
-      const r = await call('POST', `/api/gen/${p.id}/clip`, { plateId: a.plateId, prompt: a.prompt, duration: a.duration, resolution: a.resolution, aspect: a.aspect, model: a.model }, 180e3);
-      const how = a.plateId ? 'animating still ' + a.plateId : 'from text (no starting still)';
+      const beatSecs = beat && Number.isFinite(beat.t1 - beat.t0) ? +(beat.t1 - beat.t0).toFixed(2) : null;
+      const wanted = a.duration != null ? +a.duration : beatSecs;
+      const duration = Number.isFinite(wanted) ? Math.max(1, Math.min(PVIDEO_MAX_SECONDS, Math.round(wanted * 100) / 100)) : undefined;
+      const model = String(a.model || '').trim() || PVIDEO_MODEL;
+      const body = { plateId: a.plateId, prompt: a.prompt, duration, resolution: a.resolution, aspect: a.aspect, model };
+      const clock = beatSecs != null
+        ? `Beat ${beat.id} is ${beatSecs}s${duration !== beatSecs ? `; this clip is ${duration}s` : ''}.`
+        : `Clip length ${duration ?? 'from settings'}s (no beat length found).`;
+
+      if (model === PVIDEO_MODEL) {
+        const r = await call('POST', `/api/gen/${p.id}/pvideo`, body, 900e3);
+        const long = beatSecs != null && beatSecs > PVIDEO_MAX_SECONDS
+          ? `The beat is ${beatSecs}s, longer than p-video's ${PVIDEO_MAX_SECONDS}s maximum: make a second clip for the rest, or split the beat.`
+          : null;
+        return [
+          `Made clip ${r.id} in "${p.title}": ${r.duration}s at ${r.resolution}, ${r.aspect || '16:9'}, $${(+r.cost || 0).toFixed(2)}.`,
+          clock,
+          `It is on disk and baked now (${r.file}); draw it with GEN.get('${r.id}').drawFit(g, s) inside a full-frame beat.`,
+          long,
+        ].filter(Boolean).join('\n');
+      }
+      const r = await call('POST', `/api/gen/${p.id}/clip`, body, 180e3);
       return [
-        `Submitted clip job ${r.jobId} for "${p.title}" — ${how}, ${r.model}, ${r.duration}s at ${r.resolution}, $${(+r.cost || 0).toFixed(2)}.`,
+        `Submitted clip job ${r.jobId} for "${p.title}" — animating still ${a.plateId}, ${r.model}, ${r.duration}s at ${r.resolution}, $${(+r.cost || 0).toFixed(2)}.`,
+        clock,
         `It runs for minutes on OpenRouter. Asset id ${r.id}; it lands in gen/clips/ and gen/atlas/ when it finishes (hub_gen_list shows the state).`,
         'Do not wait for it in this conversation: check hub_gen_list later, or keep working on the rest of the film.',
-      ].join('\n');
+      ].filter(Boolean).join('\n');
     },
   },
   hub_gen_list: {
@@ -207,7 +235,7 @@ export const TOOLS = {
     },
   },
   hub_plan: {
-    description: 'THE PLANNING STAGE — call this before writing film.js on any new film, and before rebuilding an existing one. NodeCut ships a small craft reference (docs/craft/: ten short notes on pacing, mediums, type, sound, camera, story and review). This tool does three things: (1) with only a brief it says which kind of film this is and WHICH FEW craft files to read — never read the whole folder; (2) with a plan, it validates it, scores it for slideshow risk, AND PRICES any generated video in it, so the person sees the cost before a single clip is made; (3) it saves plan.json into the project, which is what film.js is then built from. A plan must give every beat a MEDIUM (kinetic_type, diagram, image_to_video, text_to_video, motion_graphics, footage, chart) and one line of WHY. A film that puts the same medium on every beat is refused — that is the single clearest tell of an AI-generated video. TWO HARD RULES ABOUT STILLS: a film 12 s or longer where every picture beat is a still (footage) is refused — pick one beat and more and make them move, image_to_video when you already have the still and text_to_video when you do not, because a still that was already on screen is the cheapest beat in the film to animate; and more than three generated clips, or more than half the beats, is refused as a montage. Workflow: hub_plan({brief}) -> read the files it names -> hub_plan({plan}) -> fix what it flags -> build film.js from the saved plan. Saving a plan also draws the film\'s SHOT GRID (shotgrid.json + shotgrid.png) and pins every beat to a named cell; no still or clip can be generated until that image exists. Every beat draws through its cell, except generated media and the hero, which are full-frame by default. FURNITURE IS REFUSED: a plan that asks for a rule under the words, a ring/frame around the shot, or a label/index in the corner is not saved — those marks are drawn around the picture instead of in it, and they are the clearest AI-slideshow tell.',
+    description: 'THE PLANNING STAGE — call this before writing film.js on any new film, and before rebuilding an existing one. NodeCut ships a small craft reference (docs/craft/: ten short notes on pacing, mediums, type, sound, camera, story and review). This tool does three things: (1) with only a brief it says which kind of film this is and WHICH FEW craft files to read — never read the whole folder; (2) with a plan, it validates it, scores it for slideshow risk, AND PRICES any generated video in it, so the person sees the cost before a single clip is made; (3) it saves plan.json into the project, which is what film.js is then built from. A plan must give every beat a MEDIUM (kinetic_type, diagram, image_to_video, motion_graphics, footage, chart) and one line of WHY. A film that puts the same medium on every beat is refused — that is the single clearest tell of an AI-generated video. TWO HARD RULES ABOUT STILLS: a film 12 s or longer where every picture beat is a still (footage) is refused — pick one beat and more and make them move with image_to_video, because a still that was already on screen is the cheapest beat in the film to animate; and more than three generated clips, or more than half the beats, is refused as a montage. text_to_video is RETIRED and refused: a generated beat is a plate made with hub_generate_plate, then animated with hub_generate_clip. Workflow: hub_plan({brief}) -> read the files it names -> hub_plan({plan}) -> fix what it flags -> build film.js from the saved plan. Saving a plan also draws the film\'s SHOT GRID (shotgrid.json + shotgrid.png) and pins every beat to a named cell; no still or clip can be generated until that image exists. Every beat draws through its cell, except generated media and the hero, which are full-frame by default. FURNITURE IS REFUSED: a plan that asks for a rule under the words, a ring/frame around the shot, or a label/index in the corner is not saved — those marks are drawn around the picture instead of in it, and they are the clearest AI-slideshow tell.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       brief: z.string().optional().describe('What the film is: "a 20s luxury brand film for a seasoning", "an explainer about wifi", "vertical reels for instagram". Used to pick the pipeline and the team files to read.'),
@@ -220,7 +248,7 @@ export const TOOLS = {
           name: z.string().optional().describe('Short name the timeline shows.'),
           t0: z.number().describe('Start in seconds.'),
           t1: z.number().describe('End in seconds.'),
-          medium: z.enum(['kinetic_type', 'diagram', 'image_to_video', 'text_to_video', 'motion_graphics', 'footage', 'chart', 'none']).describe('How this beat is BUILT. Vary it: three beats in a row on one medium reads as a slideshow. kinetic_type is drawn in code by the cinematic rig (vhcine.js through VHGRID.gridCine) — camera, dust, bloom, flare, grain — so it costs nothing and its words are NEVER sent to a generation model. Use text_to_video or image_to_video when the beat needs REAL MOTION that cannot be drawn or typed — a place, a person, food, weather, a hand doing something. These two cost money per clip, so they are for beats that earn it, never as a filler background.'),
+          medium: z.enum(['kinetic_type', 'diagram', 'image_to_video', 'text_to_video', 'motion_graphics', 'footage', 'chart', 'none']).describe('How this beat is BUILT. Vary it: three beats in a row on one medium reads as a slideshow. kinetic_type is drawn in code by the cinematic rig (vhcine.js through VHGRID.gridCine) — camera, dust, bloom, flare, grain — so it costs nothing and its words are NEVER sent to a generation model. Use image_to_video when the beat needs REAL MOTION that cannot be drawn or typed — a place, a person, food, weather, a hand doing something — and make its plate with hub_generate_plate first. It costs money per clip, so it is for beats that earn it, never as a filler background. text_to_video is RETIRED: it is refused, because a clip must start from a picture the film chose.'),
           description: z.string().optional().describe('What is on screen.'),
           why: z.string().describe('One line: what this beat is FOR. Required — a beat with no reason is decoration.'),
           payoff: z.string().optional().describe('What the viewer gets at the end of it.'),
@@ -295,7 +323,7 @@ export const TOOLS = {
     },
   },
   hub_shotgrid: {
-    description: 'THE SHOT GRID — the film\'s composition, drawn as an image and saved in the project (shotgrid.json + shotgrid.png). It cuts the frame into named cells (A1 … C3) and pins every beat to one of them, so the film has ONE locked composition instead of a new layout on every beat. THIS IS A HARD GATE: no still, no clip and no text-to-video is generated until this image exists and still matches plan.json. hub_plan creates it automatically when it saves a plan; call this tool to rebuild it after editing beats, or to read the current cell map before writing film.js.',
+    description: 'THE SHOT GRID — the film\'s composition, drawn as an image and saved in the project (shotgrid.json + shotgrid.png). It cuts the frame into named cells (A1 … C3) and pins every beat to one of them, so the film has ONE locked composition instead of a new layout on every beat. THIS IS A HARD GATE: no still or clip is generated until this image exists and still matches plan.json. hub_plan creates it automatically when it saves a plan; call this tool to rebuild it after editing beats, or to read the current cell map before writing film.js.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       rebuild: z.boolean().optional().describe('Redraw the grid from the current plan.json. Do this after any beat change.'),

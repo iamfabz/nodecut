@@ -35,7 +35,7 @@ most one-minute films use.
 
 1. **One cell per beat, and the cell is written down.** `plan.json` carries `grid.cell` on every beat. Do not invent a
    position in `film.js` that the plan does not have.
-2. **Generated media and the hero are full-frame.** `image_to_video`, `text_to_video` and any `hero_moment` beat carry
+2. **Generated media and the hero are full-frame.** `image_to_video` and any `hero_moment` beat carry
    `grid.layout: 'full'` (the default) and cover the whole frame. An explicit `layout: 'cell'` on one of them is refused
    as `small_media` — that is the postage-stamp film: one small paid shot in a corner and a black frame around it.
 3. **Draw through the grid.** `VHGRID.zone(g, GRID, 'B2', (g, cell) => …)` clips the canvas to the cell, so the picture

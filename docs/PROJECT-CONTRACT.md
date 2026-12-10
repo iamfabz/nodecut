@@ -28,7 +28,7 @@ pinned to every beat. It is a hard rule, not advice:
 1. **A plan creates the grid.** `hub_plan` saving `plan.json` assigns a cell to every beat (`grid: { cell, anchor,
    valign }`) and writes `shotgrid.json` + `shotgrid.svg`, then rasterizes `shotgrid.png`. A hero beat goes to `B2`
    (the centre); the rest walk the grid so no three beats in a row land in the same cell.
-2. **Nothing is generated before the image exists.** `makePlate`, `makeT2V`, `makeClip`, `makePVideo` and the routes
+2. **Nothing is generated before the image exists.** `makePlate`, `makeClip`, `makePVideo` and the routes
    behind them call `requireGrid()` (`server/shotgrid.js`). A missing grid, a missing image, a grid that no longer
    matches `plan.json`, or a beat with no cell is refused with a 409 that names the fix — never silently skipped.
 3. **The grid is checked, not trusted.** `shotgrid.json` stores a signature of the grid and every beat's cell and
@@ -298,7 +298,7 @@ Two small modules turn the plan into the picture without letting a beat invent i
 |---|---|
 | `buildGrid({ preset, w, h })` | the frame's cells (`thirds` 3×3, `cinematic` 4×3) |
 | `zone(g, GRID, 'B2', draw)` | clips to a cell, so a beat physically cannot spill |
-| `zoneFor(g, GRID, beat, draw)` | reads the beat's `grid.layout`: a generated clip (`image_to_video`, `text_to_video`) and the hero draw **full-frame**, everything else in its cell |
+| `zoneFor(g, GRID, beat, draw)` | reads the beat's `grid.layout`: a generated clip (`image_to_video`) and the hero draw **full-frame**, everything else in its cell |
 | `gridCine(...)` / `gridKinetic(...)` | a word beat through the cinematic rig, still inside its cell |
 
 A paid clip or the hero composed into a cell is refused as `small_media` when the plan is saved and again before
@@ -358,17 +358,26 @@ own copy.
 15 fps at 480 px cells, 8×8 per sheet, capped at 600 frames — a 5 s clip is about 75 cells.
 
 **Making media with a model** is off until it is switched on in Settings → Generation, and the switch is the only thing
-that allows a paid call. Two tools do it: `hub_generate_plate` (text→still, DeepInfra) and `hub_generate_clip`
-(still→clip, OpenRouter, `heygen/heygen-video-1` by default). Both go through the same gates:
+that allows a paid call. Two tools do it: `hub_generate_plate` (text→still, DeepInfra FLUX) and `hub_generate_clip`
+(still→clip, DeepInfra `PrunaAI/p-video` by default). A clip is always image-to-video: text-to-video is retired, so the
+tool refuses without a `plateId`. Both go through the same gates:
 
-- **the price is known first.** A clip is priced from the model's own per-second list (`480p` on heygen is $0.02/s, so
-  5 s is $0.10; `1080p` is five times that). A model/ resolution with no price is refused rather than treated as free.
+- **the picture comes first.** A plate is 1920x1080 (16:9) by default, 1080x1920 for vertical social, and p-video has no
+  aspect argument — the clip inherits the plate's shape. Asking for a different aspect on the clip is a refusal with the
+  fix, not a silently landscape clip in a vertical film.
+- **the price is known first.** p-video is priced per second: $0.04/s at 1080p (the default) and $0.02/s at 720p, so a
+  5 s clip is $0.20 and a 10 s clip is $0.40. A plan is priced at 1080p and the submit-time price is the authority. A
+  model or resolution with no price is refused rather than treated as free.
+- **the length is the beat's.** `hub_generate_clip` reads the beat's `t1 - t0` (or an explicit duration) and clamps it to
+  p-video's 1–10 s range, so the clip matches the edit instead of a guessed five seconds.
 - **a daily cap** (`generation.dailyCapUsd`, default 2) is a sum over `gen/spend.json`, and a job that would cross it is
   refused with 402, not warned about.
-- **the starting frame is published for one request.** OpenRouter downloads that still itself, so the hub answers one
-  random `/__gen/<token>` path on a short-lived tunnel and closes it as soon as the job is accepted. Nothing else on the
+- **the starting frame is published for one request.** The model downloads that still itself, so the hub answers one
+  random `/__gen/<token>` path on a short-lived tunnel and closes it as soon as the call returns. Nothing else on the
   hub is reachable through it, and only `GET`/`HEAD` are answered.
-- **a clip is a job, not a request.** Submit returns at once with `state: "running"`; the hub polls, downloads, and bakes
-  when it finishes — including after a restart, because the job id is in `gen.json`.
+- **p-video is one request.** It is synchronous, so the mp4 is already on disk when the route returns. The OpenRouter
+  path is kept only for a model the caller names explicitly, and that one is a job: submit returns at once with
+  `state: "running"`, and the hub polls, downloads, and bakes when it finishes — including after a restart, because the
+  job id is in `gen.json`.
 
 A clip carries no sound of its own into the film: the bake drops the audio track, so the film's mix stays the sound.

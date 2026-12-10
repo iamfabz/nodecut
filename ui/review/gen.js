@@ -58,7 +58,7 @@ export function genPanel(projectId, projectPath) {
     const makePlate = h('button', { onclick: async () => {
       if (!prompt.value.trim()) return toast('Say what the still should show', true);
       makePlate.disabled = true; makePlate.textContent = 'making the still…';
-      try { const r = await api(`/api/gen/${projectId}/plate`, { method: 'POST', body: { prompt: prompt.value, size: '1536x1024' } }); toast(`Still ${r.id} added`); prompt.value = ''; draw(); }
+      try { const r = await api(`/api/gen/${projectId}/plate`, { method: 'POST', body: { prompt: prompt.value } }); toast(`Still ${r.id} added (${r.size || '1920x1080'})`); prompt.value = ''; draw(); }
       catch (e) { toast(e.message, true); }
       finally { makePlate.disabled = false; makePlate.textContent = '🖼 Make a still'; }
     } }, '🖼 Make a still');
@@ -68,20 +68,19 @@ export function genPanel(projectId, projectPath) {
     const pick = h('select', {}, plates.map(a => h('option', { value: a.id }, a.name || a.id)));
     const motion = h('textarea', { rows: '2', placeholder: 'The motion: what moves, how the camera behaves', style: { width: '100%' } });
     const priceLine = h('div', { class: 'sub', style: { fontSize: '12px' } }, '');
-    const resSel = h('select', {}, ['480p', '768p', '1080p'].map(v => h('option', { value: v, selected: cfg.resolution === v }, v)));
-    const durIn = h('input', { type: 'number', min: '1', max: '30', value: String(cfg.duration), style: { width: '70px' } });
-    // the estimate here is a courtesy before pressing; the hub re-reads the live price list at submit and refuses if
-    // the model has no published price for that resolution, so this number is never the one the cap is checked against
-    const PRICE = { '480p': 0.02, '768p': 0.036, '1080p': 0.1, '2K': 0.1 };
+    const resSel = h('select', {}, ['720p', '1080p'].map(v => h('option', { value: v, selected: (cfg.resolution === '720p' ? '720p' : '1080p') === v }, v)));
+    const durIn = h('input', { type: 'number', min: '1', max: '10', value: String(Math.min(10, cfg.duration || 5)), style: { width: '70px' } });
+    // p-video's published per-second rate. The hub checks the same number against the cap at submit.
+    const PRICE = { '720p': 0.02, '1080p': 0.04 };
     const refresh = () => { const c = PRICE[resSel.value] * (+durIn.value || 0); priceLine.textContent = `About ${money(c)} for ${durIn.value || 0}s at ${resSel.value} (confirmed at submit).`; };
     resSel.onchange = refresh; durIn.oninput = refresh; refresh();
     const makeClip = h('button', { onclick: async () => {
       if (!plates.length) return toast('Make a still first: a clip starts from one', true);
-      if (!(await confirmBox('Make a clip?', `${priceLine.textContent} It runs for a few minutes and is added to this film.`, 'Make it'))) return;
-      makeClip.disabled = true; makeClip.textContent = 'sending…';
+      if (!(await confirmBox('Make a clip?', `${priceLine.textContent} It is made in one call and added to this film.`, 'Make it'))) return;
+      makeClip.disabled = true; makeClip.textContent = 'making the clip…';
       try {
-        const r = await api(`/api/gen/${projectId}/clip`, { method: 'POST', body: { plateId: pick.value, prompt: motion.value, resolution: resSel.value, duration: +durIn.value, aspect: '16:9' } }, 180000);
-        toast(`Clip ${r.id} is being made (${money(r.cost)})`); motion.value = ''; draw();
+        const r = await api(`/api/gen/${projectId}/pvideo`, { method: 'POST', body: { plateId: pick.value, prompt: motion.value, resolution: resSel.value, duration: +durIn.value } }, 900000);
+        toast(`Clip ${r.id} added (${money(r.cost)})`); motion.value = ''; draw();
       } catch (e) { toast(e.message, true); }
       finally { makeClip.disabled = false; makeClip.textContent = '🎬 Make a clip'; }
     } }, '🎬 Make a clip');
@@ -94,7 +93,7 @@ export function genPanel(projectId, projectPath) {
       h('div', { class: 'row' }, resSel, durIn, h('span', { class: 'dim', style: { fontSize: '12px' } }, 'seconds')),
       priceLine,
       h('div', { class: 'row' }, makeClip));
-    if (cfg.keys?.OPENROUTER_API_KEY === false) host.append(h('p', { class: 'sub', style: { fontSize: '12px' } }, 'No OpenRouter key in Settings → Generation.'));
+    if (cfg.keys?.OPENROUTER_API_KEY === false) host.append(h('p', { class: 'sub', style: { fontSize: '12px' } }, 'No OpenRouter key in Settings → Generation. Only needed for an explicitly named OpenRouter model; the default clips use DeepInfra.'));
   };
 
   draw();

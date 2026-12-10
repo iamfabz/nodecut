@@ -1,14 +1,18 @@
-// Model-made media: text→image plates (DeepInfra) and image→video clips (OpenRouter), then the same bake gen.js already
-// does offline. This file is only ever reached when the user turned generation on in Settings and pressed Generate; the
-// import half in gen.js works with none of it.
+// Model-made media: text→image plates (DeepInfra) and image→video clips (DeepInfra p-video by default), then the same
+// bake gen.js already does offline. This file is only ever reached when the user turned generation on in Settings and
+// pressed Generate; the import half in gen.js works with none of it.
 //
 // Why it is shaped this way
 // - t2i is one request. DeepInfra's OpenAI-style endpoint returns base64 in the response, so there is no temp URL to
 //   download before it expires and no second failure mode.
-// - i2v is asynchronous everywhere: submit, poll for minutes, then download. That cannot live inside an HTTP request the
-//   UI is waiting on, so a job is written to gen/gen.json as `state: "running"` and a poller fills it in.
-// - OpenRouter fetches the starting frame itself, so a local still has to be reachable from the internet for the length
-//   of one request. NodeCut answers that with a short-lived tunnel that is closed as soon as the job is accepted.
+// - p-video is synchronous too: the mp4 comes back inline, so a still→clip is one request and nothing is left running
+//   if the window closes. Other video models on OpenRouter are asynchronous: submit, poll for minutes, then download.
+//   That cannot live inside an HTTP request the UI is waiting on, so a job is written to gen/gen.json as
+//   `state: "running"` and a poller fills it in.
+// - Every model here fetches the starting frame itself, so a local still has to be reachable from the internet for the
+//   length of one request. NodeCut answers that with a short-lived tunnel that is closed as soon as the call returns.
+// - Text-to-video is retired. A clip is always an image-to-video clip: the picture is chosen and seen before money is
+//   spent on motion, and two clips of the same idea can share a plate instead of inventing two different worlds.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -19,29 +23,39 @@ import { assertGeneration } from './shotgrid.js';
 
 export const DEEPINFRA = 'https://api.deepinfra.com/v1/openai/images/generations';
 // DeepInfra's video models are on the inference endpoint, not the OpenAI-shaped one, and they answer with the mp4 inline
-// as a data: URL. FastWan is the cheapest 720p text-to-video they list: $0.0225 per five-second clip, roughly a tenth of
-// what the OpenRouter video models cost for the same length, and it renders in a few seconds rather than minutes.
+// as a data: URL.
 export const DEEPINFRA_INFER = 'https://api.deepinfra.com/v1/inference/';
-export const T2V_MODEL = 'FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers';
-export const T2V_COST = 0.0225;   // per 5s clip at 720p as listed; 480p is half
 export const OPENROUTER_VIDEOS = 'https://openrouter.ai/api/v1/videos';
 
+// PrunaAI/p-video is the default clip model: image-to-video only, 1–10 s, 720p or 1080p, and synchronous. The studio
+// ships 1080p because a clip is the shot, not a thumbnail; 720p is there for a cheap look before committing.
+export const PVIDEO_MODEL = 'PrunaAI/p-video';
+export const PVIDEO_PER_SEC = { '720p': 0.02, '1080p': 0.04 };
+export const PVIDEO_MAX_SECONDS = 10;
+// Draft is a quarter of the price ("4x faster and cheaper"), so it divides rather than multiplies.
+export const pvideoCost = (seconds = 5, resolution = '1080p', draft = false) =>
+  +((PVIDEO_PER_SEC[resolution] || PVIDEO_PER_SEC['1080p']) * (draft ? 0.25 : 1) * seconds).toFixed(4);
+
+// p-video has no aspect argument: the clip inherits the shape of its plate. So the plate is where the film's shape is
+// enforced, and 16:9 at 1080p is the default. 9:16 is for social; 1:1 is kept for square cutdowns.
+export const PLATE_SIZE = { '16:9': '1920x1080', '9:16': '1080x1920', '1:1': '1024x1024' };
+export const plateSizeFor = (aspect = '16:9') => PLATE_SIZE[aspect] || PLATE_SIZE['16:9'];
+
 // The two endpoints, pinned here so a test can check the shape without a key and a change in the API is one edit.
-export function plateBody({ prompt, model, size = '1024x1024', n = 1 }) {
+export function plateBody({ prompt, model, size = '1920x1080', n = 1 }) {
   if (!prompt || !String(prompt).trim()) throw Object.assign(new Error('a prompt is required'), { code: 400 });
   return { model, prompt: String(prompt).trim().slice(0, 2000), n, size, response_format: 'b64_json' };
 }
 
 // OpenRouter's documented image-to-video body. frame_images (not "image"), and the frame is the FIRST frame: a still in,
-// a moving clip out. Ascpect is explicit because a model otherwise guesses and a film has a fixed shape.
-export function clipBody({ prompt, model, imageUrl, duration = 5, resolution = '480p', aspect = '16:9', seed }) {
+// a moving clip out. Aspect is explicit because a model otherwise guesses and a film has a fixed shape.
+export function clipBody({ prompt, model, imageUrl, duration = 5, resolution = '1080p', aspect = '16:9', seed }) {
   if (!model) throw Object.assign(new Error('a video model is required'), { code: 400 });
-  // imageUrl is optional: a text-to-video model starts from the words alone and rejects frame_images, while an
-  // image-to-video model needs one. Requiring it unconditionally is what made "make this shot from a description"
-  // impossible — there was no tool for it, and the clip tool demanded a still the user never had.
-  const body = { model, prompt: String(prompt || '').trim().slice(0, 2000) || undefined, duration: +duration, resolution, aspect_ratio: aspect };
+  // A clip always starts from a still now: text-to-video is retired, and a model that invents the picture is exactly
+  // what produced the shots nobody could match to the film.
+  if (!imageUrl) throw Object.assign(new Error('an image-to-video clip needs a starting still: text-to-video is retired, make a plate first'), { code: 400 });
+  const body = { model, prompt: String(prompt || '').trim().slice(0, 2000) || undefined, duration: +duration, resolution, aspect_ratio: aspect, frame_images: [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }] };
   if (seed != null && Number.isFinite(+seed)) body.seed = +seed;
-  if (imageUrl) body.frame_images = [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }];
   return body;
 }
 
@@ -51,23 +65,26 @@ export const GEN_DEFAULTS = {
   enabled: false,
   dailyCapUsd: 2,
   t2iModel: 'black-forest-labs/FLUX-2-klein-9b',
-  i2vModel: 'heygen/heygen-video-1',
-  resolution: '480p',
+  i2vModel: PVIDEO_MODEL,
+  resolution: '1080p',
   duration: 5,
+  aspect: '16:9',
 };
 export const genSettings = () => ({ ...GEN_DEFAULTS, ...(config().generation || {}) });
 const keyOf = (name) => process.env[name] || (config().generation?.keys || {})[name] || '';
 export const hasKey = (name) => !!keyOf(name);
 
 // cost of an image→video job from the model's own price list. Prices are per second, in dollars.
-export function clipCost(pricing, { resolution = '480p', duration = 5 } = {}) {
+export function clipCost(pricing, { resolution = '1080p', duration = 5 } = {}) {
   const sku = pricing?.[`duration_seconds_${resolution}`];
   if (sku == null) return null;
   return +( (+sku) * (+duration || 0) ).toFixed(4);
 }
 
 // ---- t2i: one request, base64 back ---------------------------------------------------------------------------------
-export async function makePlate(p, { prompt, model = genSettings().t2iModel, size = '1024x1024' }) {
+// A plate is a full 1080p frame by default, because the clip made from it inherits that shape and resolution. `size`
+// wins when given; otherwise the aspect decides (16:9 → 1920x1080, 9:16 → 1080x1920).
+export async function makePlate(p, { prompt, model = genSettings().t2iModel, size, aspect = genSettings().aspect }) {
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
   // No shotgrid, no still. The grid is the composition the plate has to fit into, so it is drawn (and locked) before
@@ -75,7 +92,8 @@ export async function makePlate(p, { prompt, model = genSettings().t2iModel, siz
   assertGeneration(p);
   const key = keyOf('DEEPINFRA_API_KEY');
   if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
-  const body = plateBody({ prompt, model, size });
+  const shape = PLATE_SIZE[aspect] ? aspect : (/1080x1920/.test(String(size || '')) ? '9:16' : '16:9');
+  const body = plateBody({ prompt, model, size: size || plateSizeFor(shape) });
   const r = await fetch(DEEPINFRA, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
   const text = await r.text();
   if (!r.ok) throw Object.assign(new Error(`DeepInfra said ${r.status}: ${text.slice(0, 300)}`), { code: 400 });
@@ -87,93 +105,8 @@ export async function makePlate(p, { prompt, model = genSettings().t2iModel, siz
   fs.mkdirSync(plateDir(p), { recursive: true });
   const file = rel(PLATE_DIR, id + '.png');
   fs.writeFileSync(path.join(p.path, file), buf);
-  const rec = { id, kind: 'plate', state: 'ready', file, name: body.prompt.slice(0, 60), prompt: body.prompt, source: 'model', provider: 'deepinfra', model, cost: null };
+  const rec = { id, kind: 'plate', state: 'ready', file, name: body.prompt.slice(0, 60), prompt: body.prompt, source: 'model', provider: 'deepinfra', model, size: body.size, aspect: shape, cost: null };
   add(p, rec);
-  return rec;
-}
-
-// ---- t2v on DeepInfra: one request, the mp4 comes back inline -----------------------------------------------
-// Cheapest 720p text-to-video DeepInfra lists, and the one the studio defaults to: a five-second clip costs about two
-// cents and lands in a few seconds, so a beat can be tried and thrown away without a budget conversation.
-// The body is plain data so the shape can be asserted without spending anything.
-export function t2vBody({ prompt, resolution = '720p', orientation = 'landscape', seed }) {
-  const text = String(prompt || '').trim();
-  if (!text) throw Object.assign(new Error('Describe the shot: the model has no still to look at.'), { code: 400 });
-  const body = { prompt: text.slice(0, 2000), seconds: 5, resolution: resolution === '480p' ? '480p' : '720p', orientation: orientation === 'portrait' ? 'portrait' : 'landscape' };
-  // the model takes a seed for repeatable output, and only when there is one: absent is not the same as 0
-  if (seed != null && Number.isFinite(+seed)) body.seed = +seed;
-  return body;
-}
-
-// t2vCost(resolution) -> what this clip will cost, from the published price rather than a guess
-export const t2vCost = (resolution = '720p') => resolution === '480p' ? T2V_COST / 2 : T2V_COST;
-
-// makeT2V(p, { prompt, resolution, orientation, seed }) -> the asset record, with the mp4 already on disk.
-// Synchronous from the caller's point of view: a five-second clip takes a few seconds, so there is no job to poll and
-// nothing to leave running if the window closes.
-export async function makeT2V(p, { prompt, resolution = '720p', orientation = 'landscape', seed, model = T2V_MODEL } = {}) {
-  // The body below is FastWan's shape. Another model takes different keys (p-video wants `duration`, `fps`, `image`), so
-  // running this against one would spend money sending a body it does not understand. Refuse before anything else —
-  // settings, keys, the network — because a wrong model is a wrong call no matter how the studio is configured, and a
-  // wrong model that answers 200 is worse than an error: the clip looks fine and is not the one that was asked for.
-  if (model !== T2V_MODEL) {
-    throw Object.assign(new Error(`${model} does not use this endpoint: text-to-video here runs ${T2V_MODEL}. For PrunaAI/p-video use the p-video route, which takes a still.`), { code: 400 });
-  }
-  const s = genSettings();
-  if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
-  // text-to-video has no still to check, so the grid is the only thing that says where the shot belongs in the film
-  assertGeneration(p);
-  const key = keyOf('DEEPINFRA_API_KEY');
-  if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
-  const body = t2vBody({ prompt, resolution, orientation, seed });
-  const cost = t2vCost(body.resolution);
-  checkBudget(p, cost);
-
-  const r = await fetch(DEEPINFRA_INFER + model, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    // a five-second clip lands in seconds; this is generous so a slow queue is not mistaken for a failure
-    signal: AbortSignal.timeout(300000),
-  });
-  const text = await r.text();
-  if (!r.ok) throw Object.assign(new Error(`DeepInfra said ${r.status}: ${text.slice(0, 300)}`), { code: 400 });
-  let j; try { j = JSON.parse(text); } catch { throw Object.assign(new Error('DeepInfra returned something that is not JSON'), { code: 400 }); }
-  const url = j?.video_url;
-  if (!url) throw Object.assign(new Error('DeepInfra returned no video'), { code: 400 });
-  // the mp4 arrives inline as a data: URL; a plain http url is also accepted in case that changes
-  let buf;
-  if (/^data:/i.test(url)) {
-    const comma = url.indexOf(',');
-    if (comma < 0) throw Object.assign(new Error('DeepInfra returned a data URL with no payload'), { code: 502 });
-    buf = Buffer.from(url.slice(comma + 1), 'base64');
-  } else {
-    const dl = await fetch(url, { signal: AbortSignal.timeout(120000) });
-    if (!dl.ok) throw Object.assign(new Error(`the clip exists but could not be downloaded (${dl.status})`), { code: 502 });
-    buf = Buffer.from(await dl.arrayBuffer());
-  }
-  if (!buf.length) throw Object.assign(new Error('DeepInfra returned an empty video'), { code: 502 });
-
-  const id = newId();
-  fs.mkdirSync(clipDir(p), { recursive: true });
-  const file = rel(CLIP_DIR, id + '.mp4');
-  fs.writeFileSync(path.join(p.path, file), buf);
-  const rec = {
-    id, kind: 'clip', state: 'ready', file, name: String(body.prompt).slice(0, 60), prompt: body.prompt,
-    source: 'model', provider: 'deepinfra', model, resolution: body.resolution, duration: 5, cost,
-    billed: j?.inference_status?.cost ?? null, from: 'text',
-  };
-  add(p, rec);
-  // Bake it into the sprite sheets the film can draw. A clip is a baked MP4, not a function of t, so vhatlas.js reads
-  // these sheets and draws one cell per moment — that is what keeps the film a pure function of t. Without the bake the
-  // asset exists but nothing can draw it, which is exactly what happened to the first clip made this way.
-  try {
-    const baked = await bakeClip(p, id, {});
-    Object.assign(rec, { baked: true, atlas: rel(ATLAS_DIR, id + '.json'), frames: baked?.frames || null });
-  } catch (e) {
-    // a clip that failed to bake is still a clip on disk; say so rather than pretending it is drawable
-    Object.assign(rec, { baked: false, bakeError: e.message });
-  }
   return rec;
 }
 
@@ -198,21 +131,24 @@ export function startTunnel(port, { bin = 'ngrok', timeoutMs = 30000 } = {}) {
   });
 }
 
-export async function makeClip(p, { prompt, plateId, plateFile, model = genSettings().i2vModel, duration = genSettings().duration, resolution = genSettings().resolution, aspect = '16:9', tunnelUrl }) {
+// OpenRouter is kept only for a model the caller names explicitly. The default p-video path is makePVideo below; this
+// one is asynchronous and cannot be the default without making every clip a job.
+export async function makeClip(p, { prompt, plateId, plateFile, model, duration = genSettings().duration, resolution = genSettings().resolution, aspect = genSettings().aspect, tunnelUrl }) {
+  if (!model) throw Object.assign(new Error(`name an OpenRouter video model explicitly; the default ${PVIDEO_MODEL} runs on the p-video route`), { code: 400 });
+  if (model === PVIDEO_MODEL) throw Object.assign(new Error(`${PVIDEO_MODEL} is a DeepInfra model and runs on the p-video route, not OpenRouter`), { code: 400 });
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
   assertGeneration(p);
   const key = keyOf('OPENROUTER_API_KEY');
   if (!key) throw Object.assign(new Error('No OpenRouter API key. Add one in Settings > Generation.'), { code: 403 });
-  // i2v has a still to start from; t2v does not, and then there is no still to publish either
+  // A clip always starts from a still: text-to-video is retired, so there is no branch without a frame to publish.
   const still = plateFile || (plateId && get(p, plateId)?.file) || null;
   if (plateId && !still) throw Object.assign(new Error(`no still with id ${plateId} in this film`), { code: 404 });
-  if (still) {
-    const abs = path.join(p.path, still);
-    if (!fs.existsSync(abs)) throw Object.assign(new Error(`the still is missing: ${still}`), { code: 404 });
-    if (!tunnelUrl) throw Object.assign(new Error('the starting still is not reachable from the internet yet'), { code: 500 });
-  }
-  const body = clipBody({ prompt, model, imageUrl: still ? tunnelUrl : null, duration, resolution, aspect });
+  if (!still) throw Object.assign(new Error('an image-to-video clip needs a still: make a plate first with hub_generate_plate'), { code: 400 });
+  const abs = path.join(p.path, still);
+  if (!fs.existsSync(abs)) throw Object.assign(new Error(`the still is missing: ${still}`), { code: 404 });
+  if (!tunnelUrl) throw Object.assign(new Error('the starting still is not reachable from the internet yet'), { code: 500 });
+  const body = clipBody({ prompt, model, imageUrl: tunnelUrl, duration, resolution, aspect });
   const r = await fetch(OPENROUTER_VIDEOS, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
   const text = await r.text();
   if (!r.ok) throw Object.assign(new Error(`OpenRouter said ${r.status}: ${text.slice(0, 300)}`), { code: 400 });
@@ -223,28 +159,31 @@ export async function makeClip(p, { prompt, plateId, plateFile, model = genSetti
 
 // ---- i2v on DeepInfra: PrunaAI/p-video, synchronous and cheap ------------------------------------------------
 // Unlike OpenRouter, this model answers in one call — the mp4 comes back in the response, so there is no job to poll and
-// nothing left running if the window closes. Five seconds at 720p costs $0.10; 1080p costs the same for two, and draft
-// mode is a quarter of that for a look before committing.
-export const PVIDEO_MODEL = 'PrunaAI/p-video';
-export const PVIDEO_PER_SEC = { '720p': 0.02, '1080p': 0.04 };
-// Draft is a quarter of the price ("4x faster and cheaper"), so it divides rather than multiplies.
-export const pvideoCost = (seconds = 5, resolution = '720p', draft = false) =>
-  +((PVIDEO_PER_SEC[resolution] || PVIDEO_PER_SEC['720p']) * (draft ? 0.25 : 1) * seconds).toFixed(4);
-
-export async function makePVideo(p, { prompt, plateId, plateFile, duration = 5, resolution = '720p', draft = false, upsampling = false, tunnelUrl } = {}) {
+// nothing left running if the window closes. 1080p is the studio default; 720p is the cheap look before committing.
+export async function makePVideo(p, { prompt, plateId, plateFile, duration = genSettings().duration, resolution = genSettings().resolution, aspect, draft = false, upsampling = false, tunnelUrl } = {}) {
   const s = genSettings();
   if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
   assertGeneration(p);
   const key = keyOf('DEEPINFRA_API_KEY');
   if (!key) throw Object.assign(new Error('No DeepInfra API key. Add one in Settings > Generation.'), { code: 403 });
-  const still = plateFile || (plateId && get(p, plateId)?.file) || null;
+  const plate = plateId ? get(p, plateId) : null;
+  const still = plateFile || plate?.file || null;
   if (plateId && !still) throw Object.assign(new Error(`no still with id ${plateId} in this film`), { code: 404 });
-  if (!still) throw Object.assign(new Error('an image-to-video clip needs a still to start from'), { code: 400 });
+  if (!still) throw Object.assign(new Error('an image-to-video clip needs a still to start from: make a plate first with hub_generate_plate'), { code: 400 });
+  // p-video has no aspect argument. The plate's shape is the clip's shape, so asking for a different one is a refusal
+  // with a fix, not a clip that quietly comes back 16:9 when the film is vertical. A plate made before shapes were
+  // recorded has only its size, so read that rather than assume the film's current default.
+  const shape = plate?.aspect
+    || (/^1080x1920$/.test(String(plate?.size || '')) ? '9:16' : /^1024x1024$/.test(String(plate?.size || '')) ? '1:1' : null)
+    || genSettings().aspect || '16:9';
+  if (aspect && aspect !== shape) {
+    throw Object.assign(new Error(`the plate ${plateId || ''} is ${shape}, so its clip will be ${shape}: p-video inherits the plate's shape. Make a ${aspect} plate with hub_generate_plate (aspect "${aspect}") and animate that one.`), { code: 400 });
+  }
   const abs = path.join(p.path, still);
   if (!fs.existsSync(abs)) throw Object.assign(new Error(`the still is missing: ${still}`), { code: 404 });
   if (!tunnelUrl) throw Object.assign(new Error('the starting still is not reachable from the internet yet'), { code: 500 });
-  const res = resolution === '1080p' ? '1080p' : '720p';
-  const secs = Math.max(1, Math.min(10, +duration || 5));
+  const res = resolution === '720p' ? '720p' : '1080p';
+  const secs = Math.max(1, Math.min(PVIDEO_MAX_SECONDS, +duration || 5));
   const cost = pvideoCost(secs, res, draft);
   checkBudget(p, cost);
 
@@ -273,7 +212,7 @@ export async function makePVideo(p, { prompt, plateId, plateFile, duration = 5, 
   fs.writeFileSync(path.join(p.path, file), buf);
   const rec = {
     id, kind: 'clip', state: 'ready', file, name: String(body.prompt).slice(0, 60), prompt: body.prompt,
-    source: 'model', provider: 'deepinfra', model: PVIDEO_MODEL, resolution: res, duration: secs, cost,
+    source: 'model', provider: 'deepinfra', model: PVIDEO_MODEL, resolution: res, aspect: shape, duration: secs, cost,
     billed: j?.inference_status?.cost ?? null, from: 'still', plateId: plateId || null, draft: !!draft,
   };
   add(p, rec);
@@ -405,14 +344,16 @@ export function routes(route, project, readBody, port) {
     const body = await readBody(req);
     const patch = {};
     const prev = config().generation || {};
-    for (const k of ['enabled', 'dailyCapUsd', 't2iModel', 'i2vModel', 'resolution', 'duration']) if (k in body) patch[k] = body[k];
+    for (const k of ['enabled', 'dailyCapUsd', 't2iModel', 'resolution', 'duration', 'aspect']) if (k in body) patch[k] = body[k];
     if (body.keys && typeof body.keys === 'object') {
       const keys = { ...(prev.keys || {}) };
       for (const n of ['DEEPINFRA_API_KEY', 'OPENROUTER_API_KEY', 'ELEVENLABS_API_KEY']) if (typeof body.keys[n] === 'string' && body.keys[n].trim()) keys[n] = body.keys[n].trim();
       patch.keys = keys;
     }
     if (patch.dailyCapUsd != null) patch.dailyCapUsd = Math.max(0, +patch.dailyCapUsd || 0);
-    if (patch.duration != null) patch.duration = Math.max(1, Math.round(+patch.duration || 5));
+    if (patch.duration != null) patch.duration = Math.max(1, Math.min(PVIDEO_MAX_SECONDS, Math.round(+patch.duration || 5)));
+    if (patch.resolution != null) patch.resolution = patch.resolution === '720p' ? '720p' : '1080p';
+    if (patch.aspect != null) patch.aspect = PLATE_SIZE[patch.aspect] ? patch.aspect : '16:9';
     saveConfig({ generation: { ...prev, ...patch } });
     return { ...genSettings(), keys: { DEEPINFRA_API_KEY: hasKey('DEEPINFRA_API_KEY'), OPENROUTER_API_KEY: hasKey('OPENROUTER_API_KEY'), ELEVENLABS_API_KEY: hasKey('ELEVENLABS_API_KEY') } };
   });
@@ -432,14 +373,16 @@ export function routes(route, project, readBody, port) {
     return rec;
   });
 
-  // still -> a video job. The tunnel is up only while the submit is in flight.
-  // text-to-video on DeepInfra via Pruna p-video: synchronous, so the mp4 is already on disk when this returns.
+  // still -> a clip. p-video is synchronous, so the mp4 is already on disk when this returns; the tunnel is up for the
+  // whole call because DeepInfra reads the still lazily while it works.
   route('POST', '/api/gen/:id/pvideo', async (req, url, { id }) => {
     const p = need(id), body = await readBody(req);
     const s = genSettings();
     if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
-    checkBudget(p, pvideoCost(body.duration, body.resolution, body.draft));
-    const shot = oneShotFile(path.join(p.path, body.plateFile || get(p, body.plateId)?.file || ''));
+    const still = body.plateFile || get(p, body.plateId)?.file;
+    if (!still) throw Object.assign(new Error('an image-to-video clip needs a still: pass plateId (or plateFile). Text-to-video is retired.'), { code: 400 });
+    checkBudget(p, pvideoCost(Math.max(1, Math.min(PVIDEO_MAX_SECONDS, +body.duration || 5)), body.resolution === '720p' ? '720p' : '1080p', body.draft));
+    const shot = oneShotFile(path.join(p.path, still));
     let tunnel = null;
     try {
       tunnel = await startTunnel(port);
@@ -450,19 +393,15 @@ export function routes(route, project, readBody, port) {
     }
   });
 
-  // text-to-video on DeepInfra: cheap, a few seconds, so it answers directly instead of handing back a job id
-  route('POST', '/api/gen/:id/t2v', async (req, url, { id }) => {
-    const p = need(id), body = await readBody(req);
-    const rec = await makeT2V(p, {
-      prompt: body.prompt, resolution: body.resolution, orientation: body.orientation, seed: body.seed, model: body.model,
-    });
-    return { ...rec, note: `Made a 5s ${rec.resolution} clip from text for $${(+rec.cost || 0).toFixed(4)}.` };
-  });
+  // The OpenRouter path, only for a model the caller names explicitly. Every call here still starts from a plate.
   route('POST', '/api/gen/:id/clip', async (req, url, { id }) => {
     const p = need(id), body = await readBody(req);
     const s = genSettings();
     if (!s.enabled) throw Object.assign(new Error('Generation is off. Turn it on in Settings > Generation.'), { code: 403 });
-    const plan = { resolution: body.resolution || s.resolution, duration: body.duration || s.duration, model: body.model || s.i2vModel };
+    if (!body.model) throw Object.assign(new Error(`Name an OpenRouter video model explicitly. The default ${PVIDEO_MODEL} is image-to-video on the p-video route, and text-to-video is retired.`), { code: 400 });
+    if (body.model === PVIDEO_MODEL) throw Object.assign(new Error(`${PVIDEO_MODEL} runs on the p-video route, not OpenRouter.`), { code: 400 });
+    if (!body.plateId && !body.plateFile) throw Object.assign(new Error('an image-to-video clip needs a still: pass plateId (or plateFile). Text-to-video is retired.'), { code: 400 });
+    const plan = { resolution: body.resolution || s.resolution, duration: body.duration || s.duration, model: body.model };
     // The price comes from the provider's own catalogue at submit time, not from the caller: an agent cannot be trusted
     // to say what a job costs, and a stale price is how a cap silently fails. A model with no published price for this
     // resolution is refused rather than run unpriced.
@@ -470,13 +409,14 @@ export function routes(route, project, readBody, port) {
     const cost = clipCost(pricing, plan);
     if (cost == null) throw Object.assign(new Error(`I cannot price ${plan.model} at ${plan.resolution}. Pick a resolution the model lists, so the spend is known before it happens.`), { code: 400 });
     checkBudget(p, cost);
-    const shot = oneShotFile(path.join(p.path, body.plateFile || get(p, body.plateId)?.file || ''));
+    const still = body.plateFile || get(p, body.plateId)?.file;
+    if (!still) throw Object.assign(new Error(`no still with id ${body.plateId} in this film`), { code: 404 });
+    const shot = oneShotFile(path.join(p.path, still));
     let tunnel = null;
     try {
       tunnel = await startTunnel(port);
-      // The tunnel stays up for the whole call, not just the submit. DeepInfra (p-video) reads the still lazily while it
-      // works, and closing at submit turned every such job into a bare "generation failed" about 11 s in. The exposure is
-      // unchanged in kind: one random path, one file, GET only, forgotten the moment the call returns.
+      // OpenRouter fetches the starting frame itself, so the tunnel stays up for the whole submit rather than only long
+      // enough to build the body. One random path, one file, GET only, forgotten the moment the call returns.
       const job = await makeClip(p, { ...body, ...plan, tunnelUrl: tunnel.url + shot.urlPath });
       const rec = { id: newId(), kind: 'clip', state: 'running', jobId: job.jobId, provider: 'openrouter', model: plan.model, resolution: plan.resolution, duration: plan.duration, cost: clipCost(pricing, plan), prompt: String(body.prompt || '').slice(0, 2000), plateId: body.plateId || null, file: null, pricedAt: new Date().toISOString() };
       // a readable name for the timeline bar: the first words of the motion, which is what tells two clips apart

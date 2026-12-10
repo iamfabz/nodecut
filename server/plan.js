@@ -94,7 +94,7 @@ const MAX_GENERATED = 3;
 // Below this length a film is a sting and is allowed to be all stills: there is no room for a move to pay for itself.
 const MOVING_FILM_SECONDS = 12;
 
-const HUB_PLAN_HINT = 'Re-run hub_plan with that beat as image_to_video (if you already have the still) or text_to_video.';
+const HUB_PLAN_HINT = 'Re-run hub_plan with that beat as image_to_video and make the plate first with hub_generate_plate.';
 
 // validate(plan) -> { ok, errors, warnings }. A plan is beats with a medium and a reason, spanning the film.
 export function validate(plan) {
@@ -115,6 +115,10 @@ export function validate(plan) {
       prevEnd = b.t1;
     }
     if (!MEDIA.includes(b.medium)) errors.push(`${at}: medium "${b.medium}" is not one of ${MEDIA.join(', ')}`);
+    // Text-to-video is retired, not renamed: the model invents the picture, and two clips of the same idea cannot share
+    // anything. A generated beat is always a still the film chose, then motion. Old plans still parse (MEDIA keeps the
+    // value for scoring), but a new one is refused with the fix in the same sentence.
+    if (b.medium === 'text_to_video') errors.push(`${at}: text_to_video is retired. Make the picture first with hub_generate_plate, then plan the beat as image_to_video and animate that plate with hub_generate_clip.`);
     if (!b.name || !String(b.name).trim()) warnings.push(`${at}: no name (the timeline shows it)`);
     if (!b.why || !String(b.why).trim()) errors.push(`${at}: no "why" — one line saying what this beat is for`);
     if (!b.payoff || !String(b.payoff).trim()) warnings.push(`${at}: no payoff — what the viewer gets at the end of it`);
@@ -153,7 +157,7 @@ export function validate(plan) {
   // beat and discovers at build time that there is nothing to animate.
   const i2v = gen.filter((b) => b.medium === 'image_to_video');
   if (i2v.length && !plan.plates?.length) {
-    warnings.push(`${i2v.length} image_to_video beat${i2v.length === 1 ? '' : 's'} (${i2v.map((b) => b.id).join(', ')}) animate a still, and no still is recorded yet. Make the plate with hub_generate_plate first, then animate it — a beat written against a clip that does not exist is a hole in the render.`);
+    warnings.push(`${i2v.length} image_to_video beat${i2v.length === 1 ? '' : 's'} (${i2v.map((b) => b.id).join(', ')}) animate a still, and no still is recorded yet. Make the plate with hub_generate_plate first (1920x1080 for 16:9), then animate it with hub_generate_clip: a beat written against a clip that does not exist is a hole in the render.`);
   }
   // One hero moment, and it is the centre of the grid. More than one and the centre stops meaning anything — five beats
   // forced into B2 is how a grid ends up doing no work at all.
@@ -248,14 +252,19 @@ export function read(folder) {
 
 // clipQuote(medium, t1 - t0) -> { clips, seconds, cost } for one beat.
 //
-// A generated clip is about five seconds long, so a beat longer than that needs more than one, and a beat that is barely
-// a second still needs a whole one. Clips are counted conservatively upward: half a clip is not a thing you can buy.
-export function clipQuote(medium, duration, { t2vCost = 0.0225, i2vCost = 0.02 } = {}) {
+// p-video makes clips of 1–10 s at a published per-second rate, so a beat is no longer rounded up to five-second chunks:
+// a 7 s beat is one 7 s clip, and an 11 s beat is a 10 s clip plus a 1 s clip (two clips, eleven seconds billed). A beat
+// under a second still buys the one-second minimum. The plan is priced at 1080p because that is the default the studio
+// ships; a 720p run costs half and the submit-time price is the authority either way.
+export const PVIDEO_PLAN_RATE = 0.04;   // 1080p, dollars per second
+export const PVIDEO_PLAN_MAX = 10;      // seconds per clip
+
+export function clipQuote(medium, duration, { perSec = PVIDEO_PLAN_RATE, maxClip = PVIDEO_PLAN_MAX } = {}) {
   if (!GENERATED_MEDIA.includes(medium)) return { clips: 0, seconds: 0, cost: 0 };
   const d = Number.isFinite(duration) && duration > 0 ? duration : 5;
-  const clips = Math.max(1, Math.ceil(d / 5 - 1e-9));
-  const each = medium === 'text_to_video' ? t2vCost : i2vCost;
-  return { clips, seconds: d, cost: Math.round(clips * each * 10000) / 10000 };
+  const seconds = Math.max(1, d);
+  const clips = Math.max(1, Math.ceil(seconds / maxClip - 1e-9));
+  return { clips, seconds: Math.round(seconds * 1000) / 1000, cost: Math.round(seconds * perSec * 10000) / 10000 };
 }
 
 // pricePlan(plan, opts) -> the total, plus the beats that make it up, so a refusal can name them.
@@ -274,7 +283,7 @@ export function pricePlan(plan, opts = {}) {
 // priceLine(priced) -> one line a person can act on, or '' when the plan spends nothing.
 export function priceLine(priced) {
   if (!priced || !priced.clips) return '';
-  const names = priced.beats.map((b) => `${b.id} ${b.medium === 'text_to_video' ? 't2v' : 'i2v'}`).join(', ');
+  const names = priced.beats.map((b) => `${b.id} ${b.medium === 'text_to_video' ? 't2v (retired)' : 'i2v'}`).join(', ');
   return `Spends money: ${priced.clips} generated clip${priced.clips === 1 ? '' : 's'} ≈ $${priced.total.toFixed(2)} (${names}). `
     + 'Generation only happens if Settings > Generation is on and the plan is under the daily cap.';
 }

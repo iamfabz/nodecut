@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.NODECUT_BASE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-genapi-base-'));
+process.env.NODECUT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-genapi-data-'));
 const { oneShotFile, tunnelServe, checkBudget, spentToday, addSpend, genSettings, hasKey } = await import('./genapi.js');
 
 const film = () => ({ path: fs.mkdtempSync(path.join(os.tmpdir(), 'vh-gen-film-')), id: 'f1' });
@@ -71,8 +72,9 @@ test('genapi: generation is off unless the user switched it on, and a key is nev
   const s = genSettings();
   assert.equal(s.enabled, false, 'the default spends nothing');
   assert.equal(s.dailyCapUsd, 2);
-  assert.equal(s.resolution, '480p', 'the cheap tier is the default');
-  assert.equal(s.i2vModel, 'heygen/heygen-video-1');
+  assert.equal(s.resolution, '1080p', 'the studio spec is the default, not a draft tier');
+  assert.equal(s.aspect, '16:9', 'a landscape film is the default; vertical is a social choice');
+  assert.equal(s.i2vModel, 'PrunaAI/p-video');
   // with no key configured the tool path says so instead of calling and failing with a 401
   assert.equal(typeof hasKey('DEEPINFRA_API_KEY'), 'boolean');
 });

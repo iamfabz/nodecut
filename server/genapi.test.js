@@ -2,7 +2,7 @@
 // breaks silently when a provider changes, and a test can hold it still without a key or a dollar.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plateBody, clipBody, clipCost, CLIP_STATUSES, pollClip, jobIdOf, downloadUrlOf, POLL_EVERY_MS, POLL_DEADLINE_MS } from './genapi.js';
+import { plateBody, plateSizeFor, clipBody, clipCost, CLIP_STATUSES, pollClip, jobIdOf, downloadUrlOf, POLL_EVERY_MS, POLL_DEADLINE_MS } from './genapi.js';
 
 test('genapi: the t2i body asks DeepInfra for base64, so there is no expiring URL to chase', () => {
   const b = plateBody({ prompt: '  a copper kettle, studio light  ', model: 'black-forest-labs/FLUX-2-klein-9b' });
@@ -10,14 +10,19 @@ test('genapi: the t2i body asks DeepInfra for base64, so there is no expiring UR
   assert.equal(b.prompt, 'a copper kettle, studio light', 'the prompt is trimmed');
   assert.equal(b.response_format, 'b64_json', 'base64 in the response, not a temp URL');
   assert.equal(b.n, 1);
-  assert.equal(b.size, '1024x1024');
+  assert.equal(b.size, '1920x1080', 'a 1080p 16:9 plate is the default, not a square');
   assert.throws(() => plateBody({ prompt: '   ' }), /a prompt is required/);
   assert.throws(() => plateBody({}), /a prompt is required/);
   assert.equal(plateBody({ prompt: 'x'.repeat(5000), model: 'm' }).prompt.length, 2000, 'a runaway prompt is capped');
+  // the plate is where the film's shape is enforced: p-video has no aspect argument
+  assert.equal(plateSizeFor('16:9'), '1920x1080');
+  assert.equal(plateSizeFor('9:16'), '1080x1920');
+  assert.equal(plateSizeFor('1:1'), '1024x1024');
+  assert.equal(plateSizeFor('nonsense'), '1920x1080', 'an unknown shape falls back to the film default');
 });
 
 test('genapi: the i2v body matches OpenRouter\'s documented shape (frame_images, not "image")', () => {
-  const b = clipBody({ prompt: 'slow push in', model: 'heygen/heygen-video-1', imageUrl: 'https://example.test/a.jpg', duration: 5, resolution: '480p' });
+  const b = clipBody({ prompt: 'slow push in', model: 'heygen/heygen-video-1', imageUrl: 'https://example.test/a.jpg', duration: 5, resolution: '1080p' });
   assert.equal(b.model, 'heygen/heygen-video-1');
   assert.equal(b.duration, 5);
   assert.equal('image' in b, false, 'the old "image" field is gone: OpenRouter rejects it');
@@ -30,15 +35,12 @@ test('genapi: the i2v body matches OpenRouter\'s documented shape (frame_images,
   assert.throws(() => clipBody({ imageUrl: 'u' }), /video model/);
 });
 
-test('genapi: without a still the body is text-to-video, and sends no frame at all', () => {
-  // Frame images are what a model ACCEPTS, not what it requires: Veo, Kling and Seedance all generate from words alone.
-  // Demanding a still is what made "make this shot from a description" impossible for an agent.
-  const b = clipBody({ prompt: 'a slow orbit around a glass cube on black', model: 'google/veo-3.1-fast', duration: 5, resolution: '720p' });
-  assert.equal('frame_images' in b, false, 'a frame image here would turn a text shot into a still animation');
-  assert.match(b.prompt, /glass cube/, 'the prompt is the whole shot, so it must survive intact');
-  assert.equal(b.model, 'google/veo-3.1-fast');
-  // and with a still, the frame is back
-  assert.ok(clipBody({ prompt: 'x', model: 'm', imageUrl: 'u' }).frame_images);
+test('genapi: a clip always starts from a still, because text-to-video is retired', () => {
+  // A body with no frame is a text-to-video call. The studio no longer makes those: the picture is chosen and seen
+  // before motion is paid for, so the body refuses rather than sending a prompt that invents its own subject.
+  assert.throws(() => clipBody({ prompt: 'a slow orbit around a glass cube on black', model: 'google/veo-3.1-fast' }),
+    /text-to-video is retired/);
+  assert.ok(clipBody({ prompt: 'x', model: 'm', imageUrl: 'u' }).frame_images, 'with a still, the frame is there');
 });
 
 test('genapi: a heygen clip costs what the catalog says, and 1080p is five times 480p', () => {
@@ -130,41 +132,4 @@ test('genapi: a finished job settles the cap to what the provider billed, not to
   assert.throws(() => checkBudget(p, 0.2), /today's total/);
   addSpend(p, 1.85 - 1.9);
   assert.doesNotThrow(() => checkBudget(p, 0.1));
-});
-
-// --- text-to-video on DeepInfra ---------------------------------------------------------------------------------
-// The studio defaults to FastVideo's FastWan because it is the cheapest 720p text-to-video DeepInfra lists: $0.0225 for
-// five seconds, which is roughly a tenth of the OpenRouter video models for the same length.
-import { t2vBody, t2vCost, T2V_MODEL, T2V_COST } from './genapi.js';
-
-test('t2v: the body matches DeepInfra\'s documented fields', () => {
-  const b = t2vBody({ prompt: 'a slow orbit around a glass cube' });
-  assert.equal(b.seconds, 5, 'this model only makes five-second clips');
-  assert.equal(b.resolution, '720p', '720p is the default the user asked for, not 480p');
-  assert.equal(b.orientation, 'landscape');
-  assert.match(b.prompt, /glass cube/);
-  assert.equal('frame_images' in b, false, 'a text shot has no starting still');
-});
-
-test('t2v: resolution and orientation are constrained to what the model offers', () => {
-  assert.equal(t2vBody({ prompt: 'x', resolution: '480p' }).resolution, '480p');
-  assert.equal(t2vBody({ prompt: 'x', resolution: '1080p' }).resolution, '720p', 'unsupported sizes fall back, never sent through');
-  assert.equal(t2vBody({ prompt: 'x', orientation: 'portrait' }).orientation, 'portrait');
-  assert.equal(t2vBody({ prompt: 'x', orientation: 'sideways' }).orientation, 'landscape');
-});
-
-test('t2v: an empty prompt is refused before anything is sent', () => {
-  assert.throws(() => t2vBody({ prompt: '   ' }), /Describe the shot/);
-});
-
-test('t2v: the price is the published one, and 480p is half', () => {
-  assert.equal(T2V_MODEL, 'FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers');
-  assert.equal(T2V_COST, 0.0225);
-  assert.equal(t2vCost('720p'), 0.0225);
-  assert.equal(t2vCost('480p'), 0.01125, 'the listing says 480p is half price');
-});
-
-test('t2v: a seed is sent only when there is one', () => {
-  assert.equal('seed' in t2vBody({ prompt: 'x' }), false, 'an absent seed is not seed 0');
-  assert.equal(t2vBody({ prompt: 'x', seed: 0 }).seed, 0, 'seed 0 is a real seed');
 });

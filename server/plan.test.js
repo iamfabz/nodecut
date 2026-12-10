@@ -243,16 +243,15 @@ test('force overrides the checker, never the schema', () => {
   assert.match(r.errors.join(' '), /why/);
 });
 
-// --- generated video: a medium the planner can now choose on its own, and a price the person sees first -------------
-// Before this, `text_to_video` was a real tool but not a real medium: the plan schema had no such value, so the planner
-// physically could not say "this beat should be a generated clip". These pin the choice, the price and the guard rails.
+// --- generated video: one medium, a per-second price, and the beat's own length -------------------------------------
+// A generated beat is always a still the film chose, animated. These pin the choice, the price and the guard rails.
 
-test('text_to_video is a medium the plan accepts, and a generated clip is priced before it is made', () => {
+test('image_to_video is the generated medium, and a clip is priced before it is made', () => {
   const plan = {
     duration: 6,
     beats: [
       beat({ id: 'b1', t0: 0, t1: 3, medium: 'kinetic_type' }),
-      beat({ id: 'b2', t0: 3, t1: 6, medium: 'text_to_video', why: 'the sizzle is the point' }),
+      beat({ id: 'b2', t0: 3, t1: 6, medium: 'image_to_video', why: 'the sizzle is the point' }),
     ],
   };
   const v = validate(plan);
@@ -263,36 +262,36 @@ test('text_to_video is a medium the plan accepts, and a generated clip is priced
   assert.match(v.warnings.join(' '), /Spends about \$/, 'the spend is stated on the plan, not discovered from a bill');
 });
 
-test('a beat longer than one clip is priced as several, because half a clip is not a thing you can buy', () => {
-  assert.equal(clipQuote('text_to_video', 3).clips, 1, 'a short beat still needs one whole clip');
-  assert.equal(clipQuote('text_to_video', 5).clips, 1, 'exactly five seconds is one clip, not two');
-  assert.equal(clipQuote('text_to_video', 5.1).clips, 2);
-  assert.equal(clipQuote('text_to_video', 11).clips, 3);
+test('p-video is priced per second, and a beat over ten seconds is several clips', () => {
+  assert.deepEqual(clipQuote('image_to_video', 3), { clips: 1, seconds: 3, cost: 0.12 }, '3 s at 1080p is twelve cents');
+  assert.equal(clipQuote('image_to_video', 5).cost, 0.2, '5 s at 1080p is twenty cents');
+  assert.equal(clipQuote('image_to_video', 9.9).clips, 1, 'p-video makes up to ten seconds in one clip');
+  assert.equal(clipQuote('image_to_video', 10).clips, 1, 'exactly ten seconds is one clip, not two');
+  assert.equal(clipQuote('image_to_video', 10.1).clips, 2);
+  assert.equal(clipQuote('image_to_video', 11).cost, 0.44, 'eleven seconds is billed as eleven seconds, not two full clips');
+  assert.equal(clipQuote('image_to_video', 0.4).seconds, 1, 'a sub-second beat still buys the one-second minimum');
+  assert.equal(clipQuote('image_to_video', 5, { perSec: 0.02 }).cost, 0.1, '720p is half the 1080p rate');
   assert.equal(clipQuote('diagram', 12).clips, 0, 'a drawn beat costs nothing and is not counted');
 });
 
-test('image_to_video and text_to_video are the same family, so alternating them is not variety', () => {
-  // The point of the family map: a film cannot fill its variety quota by alternating two generated clips.
-  const plan = {
-    beats: [
-      beat({ id: 'b1', t0: 0, t1: 3, medium: 'text_to_video' }),
-      beat({ id: 'b2', t0: 3, t1: 6, medium: 'image_to_video' }),
-      beat({ id: 'b3', t0: 6, t1: 9, medium: 'text_to_video' }),
-    ],
-  };
-  const s = summary(plan);
-  assert.match(s, /does not change medium|same medium/i, 'three generated clips in a row must read as one medium');
+test('text_to_video is retired, and the refusal names the fix', () => {
+  const plan = { beats: [beat({ id: 'b1', t0: 0, t1: 3, medium: 'text_to_video' })] };
+  const v = validate(plan);
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join(' '), /text_to_video is retired/);
+  assert.match(v.errors.join(' '), /hub_generate_plate/);
+  assert.match(v.errors.join(' '), /image_to_video/);
 });
 
 test('a plan that is mostly bought shots is refused, and a four-clip film is called a montage', () => {
   const many = { beats: [
-    beat({ id: 'b1', t0: 0, t1: 4, medium: 'text_to_video' }),
+    beat({ id: 'b1', t0: 0, t1: 4, medium: 'image_to_video' }),
     beat({ id: 'b2', t0: 4, t1: 8, medium: 'kinetic_type' }),
-    beat({ id: 'b3', t0: 8, t1: 12, medium: 'text_to_video' }),
+    beat({ id: 'b3', t0: 8, t1: 12, medium: 'image_to_video' }),
     beat({ id: 'b4', t0: 12, t1: 16, medium: 'diagram' }),
-    beat({ id: 'b5', t0: 16, t1: 20, medium: 'text_to_video' }),
+    beat({ id: 'b5', t0: 16, t1: 20, medium: 'image_to_video' }),
     beat({ id: 'b6', t0: 20, t1: 24, medium: 'motion_graphics' }),
-    beat({ id: 'b7', t0: 24, t1: 28, medium: 'text_to_video' }),
+    beat({ id: 'b7', t0: 24, t1: 28, medium: 'image_to_video' }),
   ] };
   const v = validate(many);
   // the cap is a hard rule now, not a warning: the warning version was ignored for as long as it existed

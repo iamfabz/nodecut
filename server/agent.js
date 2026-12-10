@@ -80,7 +80,8 @@ export const STYLE = [
   // never touches hub_plan, and the rule has to hold then as well.
   'Making a film look real:',
   '- When you plan a film, consider a generated clip for beats where the thing moving IS the point: heat, steam, liquid,',
-  '  a hand, a place, weather. Use hub_plan and choose text_to_video (no still yet) or image_to_video (you have the still).',
+  '  a hand, a place, weather. Use hub_plan and choose image_to_video, then make the plate with hub_generate_plate and',
+  '  animate it with hub_generate_clip. Text-to-video is retired: a clip always starts from a picture the film chose.',
   '  hub_plan prices the plan and tells the person the total. Do not ask permission separately and do not announce the',
   '  feature: plan it, and let the price line be the thing they see. Only if generation is switched off in Settings does it',
   '  fall back to drawn beats, and then say so in one line.',

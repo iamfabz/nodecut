@@ -927,28 +927,31 @@ function generationPanel() {
       return h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, label), inp,
         h('span', { class: 'dim', style: { fontSize: '12px' } }, g.keys?.[name] ? '✓ stored on this computer' : 'needed before anything can be made'));
     };
-    const kDeep = keyRow('DeepInfra key (stills)', 'DEEPINFRA_API_KEY');
-    const kOpen = keyRow('OpenRouter key (clips)', 'OPENROUTER_API_KEY');
+    const kDeep = keyRow('DeepInfra key (stills and clips)', 'DEEPINFRA_API_KEY');
+    const kOpen = keyRow('OpenRouter key (only for a named model)', 'OPENROUTER_API_KEY');
     const kEleven = keyRow('ElevenLabs key (voice, music, sound effects)', 'ELEVENLABS_API_KEY');
     const cap = h('input', { type: 'number', step: '0.5', min: '0', value: String(g.dailyCapUsd), style: { width: '100px' } });
-    const res = h('select', {}, ['480p', '768p', '1080p', '2K'].map(v => h('option', { value: v, selected: g.resolution === v }, v)));
-    const dur = h('input', { type: 'number', min: '1', max: '30', value: String(g.duration), style: { width: '80px' } });
+    const res = h('select', {}, ['720p', '1080p'].map(v => h('option', { value: v, selected: (g.resolution === '720p' ? '720p' : '1080p') === v }, v)));
+    const dur = h('input', { type: 'number', min: '1', max: '10', value: String(g.duration), style: { width: '80px' } });
+    const aspect = h('select', {}, [['16:9', '16:9 landscape'], ['9:16', '9:16 vertical'], ['1:1', '1:1 square']].map(([v, label]) => h('option', { value: v, selected: g.aspect === v }, label)));
     const on3 = h('input', { type: 'checkbox', checked: on });
     const save = async () => {
-      const body = { enabled: on3.checked, dailyCapUsd: +cap.value || 0, resolution: res.value, duration: +dur.value || 5, keys: {} };
+      const body = { enabled: on3.checked, dailyCapUsd: +cap.value || 0, resolution: res.value, duration: +dur.value || 5, aspect: aspect.value, keys: {} };
       for (const [inp, name] of [[kDeep.querySelector('input'), 'DEEPINFRA_API_KEY'], [kOpen.querySelector('input'), 'OPENROUTER_API_KEY'], [kEleven.querySelector('input'), 'ELEVENLABS_API_KEY']]) if (inp.value.trim()) body.keys[name] = inp.value.trim();
       try { const saved = await api('/api/gen/config', { method: 'POST', body }); draw(saved); toast(saved.enabled ? 'Generation is on' : 'Generation is off'); }
       catch (e) { toast('Could not save: ' + e.message, true); }
     };
     host.append(
-      h('p', { class: 'sub' }, 'Let a model make new plates and clips for a film. It never changes what is already in the film: everything it makes is added to the film\'s gen/ folder and stays there until you remove it. Off by default, and nothing is sent anywhere until you press Generate on a film.'),
+      h('p', { class: 'sub' }, 'Let a model make new plates and clips for a film. A clip is always made from a plate (image-to-video): the picture is chosen before motion is paid for. It never changes what is already in the film: everything it makes is added to the film\'s gen/ folder and stays there until you remove it. Off by default, and nothing is sent anywhere until you press Generate on a film.'),
       h('div', { class: 'row', style: { margin: '8px 0' } }, h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, on3, h('b', {}, 'Use models to generate media')),
         h('span', { class: 'dim', style: { fontSize: '12px' } }, on ? 'on' : 'off')),
       kDeep, kOpen, kEleven,
       h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, 'Daily spend cap (USD)'), cap,
         h('span', { class: 'dim', style: { fontSize: '12px' } }, 'a job that would pass it is refused, not just warned about')),
-      h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, 'Clip resolution and length'), res, dur,
-        h('span', { class: 'dim', style: { fontSize: '12px' } }, 'price is per second: 480p is usually the cheapest tier')),
+      h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, 'Clip resolution and fallback length'), res, dur,
+        h('span', { class: 'dim', style: { fontSize: '12px' } }, 'clips are 1080p image-to-video by default; a plan beat sets its own length, up to 10s')),
+      h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, 'Film shape'), aspect,
+        h('span', { class: 'dim', style: { fontSize: '12px' } }, '16:9 is the default; 9:16 only for Instagram/TikTok or other vertical social')),
       h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'primary', onclick: save }, 'Save generation settings')),
     );
   };
