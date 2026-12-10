@@ -160,6 +160,21 @@ test('save pins every beat to a grid cell and draws the shotgrid image', () => {
   assert.match(summary(dir), /Grid: thirds 9 cells/);
 });
 
+test('save refuses a generated beat composed into a cell, before plan.json is written', () => {
+  const dir = tmp();
+  // the postage-stamp mistake: the one paid shot is planned as a small inset in a corner
+  const plan = { ...GOOD, beats: GOOD.beats.map((b) => (b.id === 'b2' ? { ...b, grid: { cell: 'A1', layout: 'cell' } } : b)) };
+  const r = save(dir, plan);
+  assert.equal(r.ok, false);
+  assert.equal(r.written, false);
+  assert.match(r.errors[0], /full-frame/);
+  assert.equal(fs.existsSync(path.join(dir, 'plan.json')), false);
+  // force still writes it: a refusal with instructions is not a locked door
+  const forced = save(dir, plan, { force: true });
+  assert.equal(forced.ok, true);
+  assert.equal(read(dir).beats.find((b) => b.id === 'b2').grid.layout, 'cell');
+});
+
 test('save(force) writes a refused plan when the agent is told to override', () => {
   const dir = tmp();
   const mixed = { duration: 18, beats: [
@@ -351,7 +366,7 @@ test('an image_to_video beat warns that its plate does not exist yet, so the sti
   ] };
   const v = validate(plan);
   assert.match(v.warnings.join(' '), /no still is recorded yet/);
-  assert.match(v.warnings.join(' '), /hub_generate_still/);
+  assert.match(v.warnings.join(' '), /hub_generate_plate/);
 
   const withPlate = { ...plan, plates: [{ id: 'still_0001' }] };
   assert.doesNotMatch(validate(withPlate).warnings.join(' '), /no still is recorded yet/);

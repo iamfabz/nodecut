@@ -154,3 +154,55 @@ test('auditSource: a film that names no cell is caught even when it imports the 
   assert.equal(r.ok, false);
   assert.ok(r.issues.some(i => i.kind === 'no_cells'));
 });
+
+test('build() marks generated media full-frame and keeps drawn beats in their cell', () => {
+  const rec = build(plan());
+  const by = Object.fromEntries(rec.beats.map(b => [b.id, b]));
+  assert.equal(by.b1.layout, 'cell');
+  assert.equal(by.b2.layout, 'full', 'image_to_video is full-frame');
+  assert.equal(by.b3.layout, 'cell');
+  assert.equal(by.b2.hero, false);
+});
+
+test('requireGrid refuses a grid that puts a generated beat in a cell', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  rec.beats.find(b => b.id === 'b2').layout = 'cell';   // hand-edited: the postage-stamp mistake
+  persist(dir, rec);
+  assert.equal(status(dir).issues.some(i => i.kind === 'small_media'), true);
+  assert.throws(() => requireGrid(dir), (e) => e.code === 409 && /generated or hero media/.test(e.message));
+});
+
+test('auditSource flags sound on disk that the film never loads', () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'audio'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'audio', 'bed.mp3'), '');
+  fs.writeFileSync(path.join(dir, 'audio', 'vo_main.mp3'), '');
+  fs.writeFileSync(path.join(dir, 'audio', 'mix.wav'), '');   // the hub's own mix is not the film's business
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const src = `import './vhgrid.js';\n// b1 b2 b3 A1 B2 C3\n`;
+  const r = auditSource(src, plan(), rec.grid, dir);
+  const issue = r.issues.find(i => i.kind === 'audio_unused');
+  assert.ok(issue, 'unused bed/vo must be reported');
+  assert.match(issue.detail, /bed\.mp3/);
+  assert.ok(!issue.detail.includes('mix.wav'), 'the hub mix is added at render, not by the film');
+  // a film that loads the bed passes this check
+  const ok = auditSource(src + `\nconst bed = new Audio('audio/bed.mp3');`, plan(), rec.grid, dir);
+  assert.ok(!ok.issues.some(i => i.kind === 'audio_unused'));
+});
+
+test('auditSource flags a paid clip letterboxed with contain', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const src = `import './vhgrid.js';\n// b1 b2 b3 A1 B2 C3\ng.drawImage(clip, x, y, w, h, 'contain');\n`;
+  const r = auditSource(src, plan(), rec.grid, dir);
+  assert.ok(r.issues.some(i => i.kind === 'contained_media'));
+  const fixed = auditSource(src.replace("'contain'", "'cover'"), plan(), rec.grid, dir);
+  assert.ok(!fixed.issues.some(i => i.kind === 'contained_media'));
+});

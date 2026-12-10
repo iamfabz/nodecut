@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildGrid, cellOf, assignBeats, checkGrid, gridSignature, zone, gridKinetic, gridSVG, describe, GRID_PRESETS } from './vhgrid.js';
+import { buildGrid, cellOf, assignBeats, checkGrid, gridSignature, zone, zoneFor, layoutOf, gridKinetic, gridSVG, describe, GRID_PRESETS, FULL_MEDIA } from './vhgrid.js';
 
 const beat = (id, o = {}) => ({ id, t0: 0, t1: 3, medium: 'kinetic_type', why: 'because', ...o });
 
@@ -196,6 +196,59 @@ test('the module is reachable as a named export AND as the default, so a film ca
   assert.equal(typeof m.VHGRID.gridKinetic, 'function');
 });
 
+test('generated media and the hero are FULL-FRAME: a paid shot is never a postage stamp in a cell', () => {
+  const grid = buildGrid({});
+  const beats = assignBeats([
+    beat('b1', { medium: 'kinetic_type' }),
+    beat('b2', { medium: 'image_to_video' }),
+    beat('b3', { medium: 'kinetic_type', hero_moment: true }),
+    beat('b4', { medium: 'text_to_video' }),
+  ], grid);
+  assert.deepEqual(beats.map(b => b.grid.layout), ['cell', 'full', 'full', 'full']);
+  assert.deepEqual(FULL_MEDIA, ['image_to_video', 'text_to_video']);
+  // a full beat draws over the whole frame, not over its cell
+  const g = recorder();
+  const c = zoneFor(g, grid, beats[1], () => {});
+  assert.equal(c.id, 'FULL');
+  assert.deepEqual(g.calls.find(x => x[0] === 'rect').slice(1), [0, 0, grid.w, grid.h]);
+  // and a type beat still sits in its cell
+  const c2 = zoneFor(g, grid, beats[0], () => {});
+  assert.equal(c2.id, beats[0].grid.cell);
+});
+
+test('a generated beat pinned to a cell is refused as small_media', () => {
+  const grid = buildGrid({});
+  const beats = assignBeats([beat('b1', { medium: 'image_to_video' })], grid);
+  beats[0].grid.layout = 'cell';   // the director's "just a little inset, it will be fine"
+  const check = checkGrid(beats, grid);
+  assert.equal(check.ok, false);
+  const issue = check.issues.find(i => i.kind === 'small_media');
+  assert.ok(issue, 'a generated beat in a cell must be refused');
+  assert.match(issue.detail, /full-frame/);
+  // the same plan with the default layout is clean
+  assert.equal(checkGrid(assignBeats([beat('b1', { medium: 'image_to_video' })], grid), grid).ok, true);
+});
+
+test('the signature changes when a beat changes layout', () => {
+  const grid = buildGrid({});
+  const beats = assignBeats([beat('b1', { medium: 'image_to_video' })], grid);
+  const a = gridSignature(grid, beats);
+  const b = gridSignature(grid, [{ ...beats[0], grid: { ...beats[0].grid, layout: 'cell' } }]);
+  assert.notEqual(a, b);
+});
+
+test('the shotgrid image shows full-frame beats as a layer over the grid, not a chip in a cell', () => {
+  const grid = buildGrid({});
+  const beats = assignBeats([beat('b1'), beat('b2', { medium: 'image_to_video' })], grid);
+  const svg = gridSVG(grid, { title: 'T', beats: beats.map(b => ({ ...b, cell: b.grid.cell })), signature: 'deadbeef' });
+  assert.match(svg, /FULL FRAME/);
+  assert.match(svg, /2 beats · 1 full-frame/);
+  const lines = svg.split('\n');
+  assert.ok(lines.some(l => l.includes('#ffd27a') && l.includes('b2')), 'the full beat has no overlay chip');
+  assert.ok(!lines.some(l => l.includes('#bfe9f2') && l.includes('b2')), 'a full beat must not be chipped into a cell');
+  assert.ok(lines.some(l => l.includes('#bfe9f2') && l.includes('b1')), 'the cell beat keeps its cell chip');
+});
+
 test('describe() is one readable line', () => {
   const grid = buildGrid({});
   const beats = assignBeats([beat('b1'), beat('b2')], grid);
@@ -216,7 +269,7 @@ test('the new-film template ships this exact module and uses it in every beat', 
   assert.equal(copy, here, 'templates/new-film/vhgrid.js drifted from engine-hooks/vhgrid.js');
   const film = fs.readFileSync(new URL('../templates/new-film/film.js', import.meta.url), 'utf8');
   assert.match(film, /VHGRID|loadGrid/);
-  assert.match(film, /\.zone\(/);
+  assert.match(film, /\.zoneFor\(/, 'the template should draw a generated clip through its beat, full-frame');
   assert.match(film, /\.gridCine\(/, 'the template should use the cinematic type rig for its word beats');
   assert.match(film, /\.gridKinetic\(/, 'the template keeps a gridKinetic fallback');
   for (const cell of ['A1', 'B2', 'C3']) assert.ok(film.includes(`'${cell}'`), `template never names cell ${cell}`);

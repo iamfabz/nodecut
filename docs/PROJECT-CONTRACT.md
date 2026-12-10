@@ -277,6 +277,33 @@ missing, so a film never breaks because a library was not loaded.
 Everything in it obeys §2: no clock, no unseeded random, one cached noise tile (a fixed image, not a frame-dependent
 value). A test draws the same second twice on a recording canvas and fails if the call lists differ.
 
+### 5.6.2 The shot grid and the beat map (`vhgrid.js`, `vhbeats.js`)
+Two small modules turn the plan into the picture without letting a beat invent its own rules.
+
+`engine-hooks/vhgrid.js` (the starter ships an identical copy) reads the cells `plan.json` assigned:
+
+| Call | What it does |
+|---|---|
+| `buildGrid({ preset, w, h })` | the frame's cells (`thirds` 3×3, `cinematic` 4×3) |
+| `zone(g, GRID, 'B2', draw)` | clips to a cell, so a beat physically cannot spill |
+| `zoneFor(g, GRID, beat, draw)` | reads the beat's `grid.layout`: a generated clip (`image_to_video`, `text_to_video`) and the hero draw **full-frame**, everything else in its cell |
+| `gridCine(...)` / `gridKinetic(...)` | a word beat through the cinematic rig, still inside its cell |
+
+A paid clip or the hero composed into a cell is refused as `small_media` when the plan is saved and again before
+generation: the shot is the frame, not a postage stamp in a corner. The cell still records the walk position.
+
+`engine-hooks/vhbeats.js` reads the map `hub_beats` writes to `audio/beats.json`:
+
+```js
+const BEATS = await (await fetch('./audio/beats.json')).json();
+const hit = VHBEATS.pulseMap(t, BEATS.beat_times, { fallback: VHCRAFT.pulse(t, 120) });
+const cut = VHBEATS.nearestBeat(t, BEATS.beat_times);   // { time, delta, before, after }
+```
+
+The track is decoded **once, at build time** — never inside `renderOut(t)`, because the picture must stay a pure
+function of `t` for partial re-renders to match. A track that has not changed is not analysed twice; a silent track
+returns no beats, and the film falls back to a stated tempo rather than an invented grid.
+
 ### 5.7 Contact sheet (hub tool, no contract change)
 `hub_contact_sheet` (and `POST /api/contactsheet`) draws N frames of the live page into one labelled PNG in the
 project's `snaps/` folder, so an agent can *see* an edit without rendering. It needs only §2 — no render script at all —

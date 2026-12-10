@@ -44,6 +44,8 @@ function harness(platform = {}) {
     guardState: () => guard, guardTrack: () => { }, guardUntrack: () => { }, ramHogsNow: async () => [], ramNote: () => null,
     // the shot-grid lint: no plan by default, so every existing test renders exactly as before
     planOf: () => null, readShotgrid: () => null, auditSource: () => ({ ok: true, issues: [] }),
+    // the picture check after register: off by default, so the queue tests are about the queue
+    auditPicture: async () => ({ checked: false }),
     vhDir: p => path.join(p.path, '.nodecut'), listNotes: () => [], updateNote() {},
     linkOutput: () => null, rescanProject: async () => {}, now: () => new Date().toISOString(),
     pLimit: async (items, n, fn) => Promise.all(items.map(fn)), pickFolderWin() {},

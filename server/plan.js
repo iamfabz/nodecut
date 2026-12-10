@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scorePlan, gate, checkVariation, MEDIA, GENERATED_MEDIA } from '../engine-hooks/vhrisk.js';
+import { scorePlan, gate, checkVariation, checkProductReference, MEDIA, GENERATED_MEDIA } from '../engine-hooks/vhrisk.js';
 import * as shotgrid from './shotgrid.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -153,7 +153,7 @@ export function validate(plan) {
   // beat and discovers at build time that there is nothing to animate.
   const i2v = gen.filter((b) => b.medium === 'image_to_video');
   if (i2v.length && !plan.plates?.length) {
-    warnings.push(`${i2v.length} image_to_video beat${i2v.length === 1 ? '' : 's'} (${i2v.map((b) => b.id).join(', ')}) animate a still, and no still is recorded yet. Make the plate with hub_generate_still first, then animate it — a beat written against a clip that does not exist is a hole in the render.`);
+    warnings.push(`${i2v.length} image_to_video beat${i2v.length === 1 ? '' : 's'} (${i2v.map((b) => b.id).join(', ')}) animate a still, and no still is recorded yet. Make the plate with hub_generate_plate first, then animate it — a beat written against a clip that does not exist is a hole in the render.`);
   }
   // One hero moment, and it is the centre of the grid. More than one and the centre stops meaning anything — five beats
   // forced into B2 is how a grid ends up doing no work at all.
@@ -161,6 +161,9 @@ export function validate(plan) {
   if (heroes.length > 1) {
     warnings.push(`${heroes.length} beats are marked hero_moment (${heroes.map((b) => b.id).join(', ')}). A film has ONE hero: keep the beat the film is for and clear the flag on the rest, or the centre cell holds five shots and stops being the centre.`);
   }
+  // A named product invented from text alone comes back with the wrong label. The reference is the fix, and it costs one
+  // still, so this is a warning: the plan can be written before the still exists, but it must say the still is needed.
+  for (const p of checkProductReference(plan).issues) warnings.push(p.detail);
   return { ok: errors.length === 0, errors, warnings };
 }
 
@@ -195,6 +198,8 @@ export function save(folder, plan, opts = {}) {
       description: b.description || '', why: b.why, payoff: b.payoff || '',
       support: b.support || '', camera: b.camera || b.shot_language?.camera_movement || '',
       shot_language: b.shot_language || null, hero_moment: !!b.hero_moment,
+      // an explicit cell/layout is the director's, and is kept only so the grid can refuse a bad one
+      grid: b.grid || undefined,
     })),
     score: { average: g.score.average, verdict: g.score.verdict, dimensions: g.score.dimensions },
   };
@@ -203,9 +208,15 @@ export function save(folder, plan, opts = {}) {
   // image is drawn from these cells, and every generation entry point refuses to run without it. Assigning it in the
   // planner (rather than asking the agent for cells) is what makes the rule apply to every film, including old ones.
   const rec = shotgrid.build(out, { preset: plan.grid?.preset || plan.preset });
+  // A generated or hero beat composed into a cell is refused here, before plan.json is written: the film would draw the
+  // paid shot as a postage stamp and the rest of the frame would stay empty. The fix is in the beat, not in the render.
+  const small = rec.issues.filter((i) => i.kind === 'small_media');
+  if (small.length && !opts.force) {
+    return { ok: false, errors: small.map((i) => i.detail + '. Set grid.layout to "full" (the default) or let the grid assign it.'), warnings: v.warnings, written: false };
+  }
   out.beats = out.beats.map((b, i) => ({
     ...b,
-    grid: { cell: rec.beats[i].cell, anchor: rec.beats[i].anchor, valign: rec.beats[i].valign },
+    grid: { cell: rec.beats[i].cell, layout: rec.beats[i].layout, anchor: rec.beats[i].anchor, valign: rec.beats[i].valign },
   }));
   out.grid = { preset: rec.preset, signature: rec.signature, cells: rec.grid.cells.length, image: shotgrid.GRID_PNG };
   fs.mkdirSync(dir, { recursive: true });

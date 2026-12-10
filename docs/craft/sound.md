@@ -46,6 +46,31 @@ at the seam rather than a butt join. Then fade the *result* yourself in the last
 - A beat with no music at all, in a film that has had music throughout, is the strongest accent available.
 - Do not fill every gap. A bed that never stops is furniture.
 
+## Cut on the track, not on a guess
+
+A cut that is 40 ms off the kick reads as a mistake, even when nobody can name it. `VHCRAFT.pulse(t, 120)` is a guess: the
+bed is never exactly 120 BPM and its first downbeat is never at 0.
+
+So measure the track once, at build time:
+
+```
+hub_beats({project})        → audio/beats.json: bpm, offset, every beat time, onsets
+```
+
+`hub_beats` decodes the film's own bed with ffmpeg, runs `engine-hooks/vhbeats.js` over the samples, and writes the map
+next to the film. `film.js` loads it and cuts on the real beats:
+
+```js
+const BEATS = await (await fetch('./audio/beats.json')).json();
+const hit = VHBEATS.pulseMap(t, BEATS.beat_times, { fallback: VHCRAFT.pulse(t, 120) });
+const cut = VHBEATS.nearestBeat(t, BEATS.beat_times);   // { time, delta, before, after }
+```
+
+**Never analyse audio inside `renderOut(t)`.** Decoding a file there makes the picture depend on a clock, and a partial
+re-render no longer matches its neighbours. The map is a file; the frame stays a pure function of `t`. A track that has
+not changed is not analysed twice, and a silent track returns no beats — fall back to a stated tempo, never to an invented
+grid.
+
 ## Effects
 
 Place an effect where the **cut** is, not where the picture change is visible. The ear expects the sound to start a frame

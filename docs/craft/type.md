@@ -48,6 +48,19 @@ Use at most two families, with a clear job split:
 
 Three families is a mess. One family in two weights can be enough for a short film.
 
+## The face
+
+The house face is **Montserrat**, bundled as `montserrat-var.woff2` and copied into every new film, with Futura, Avenir
+Next and Helvetica Neue behind it so the film still looks like an ad on a machine without the webfont. It is a dynamic
+advertising grotesque — geometric, confident, made to be set large — not the system UI stack a browser falls back to.
+
+Set the face once in `frame.md`, and pass it to the cinematic rig as `font` only when the film has its own. Never leave
+the default to Helvetica or Arial "because it is neutral": neutral is what a document looks like, and looking like a
+document is the failure.
+
+**No rule under the type unless it is the idea.** The rig draws a hairline under the block only when the beat asks for it
+(`rule: true`); no preset turns it on. A line under every line of copy is the tell of a template.
+
 ## The scrim
 
 Text over a photograph needs separation or it will be unreadable on some frames and invisible on others.

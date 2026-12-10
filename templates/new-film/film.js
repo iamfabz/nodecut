@@ -40,10 +40,21 @@
   // no plan, so the cells are written down here. Either way every beat draws THROUGH the grid — zone() clips to the
   // cell, so a picture or a word cannot spill into the next shot.
   const loadGrid = async () => { try { return (await import('./vhgrid.js')).VHGRID; } catch { return null; } };
+  // The beat map (engine-hooks/vhbeats.js + audio/beats.json, written by hub_beats). It is measured from the film's own
+  // track, so cuts land on the real beats instead of a guessed 120 BPM. Optional: with no map the film falls back to
+  // VHCRAFT.pulse(t, bpm), and either way the picture stays a pure function of t.
+  const loadBeats = async () => {
+    try {
+      const lib = (await import('./vhbeats.js')).VHBEATS;
+      let map = { beat_times: [] };
+      try { map = await (await fetch('./audio/beats.json')).json(); } catch { }
+      return { lib, map };
+    } catch { return { lib: null, map: { beat_times: [] } }; }
+  };
   const CELLS = { opening: 'A1', moving: 'B2', ending: 'C3' };
   // Two different things, and mixing them up is the classic mistake: VHGRID is the library (zone, gridKinetic, gridCine),
   // GRID is this frame's geometry (cells, safe area). Every drawing call takes both.
-  let VHGRID = null, VHCINE = null, GRID = null;
+  let VHGRID = null, VHCINE = null, GRID = null, VHBEATS = null, BEATS = { beat_times: [] };
   // Generated clips (NodeCut's gen/ folder) are sprite atlases, drawn one cell per moment: still a pure function of t.
   // A film with none is the normal case, so GEN is empty and the beat below draws its fallback panel instead.
   let GEN = new Map();
@@ -77,7 +88,7 @@
   //
   // A clip is a plate you generated and then animated, so the beat works in two states and the film never breaks:
   //
-  //   CLIP_ID is an atlas id in the film's gen/ folder. Make one with hub_generate_still (the plate), then
+  //   CLIP_ID is an atlas id in the film's gen/ folder. Make one with hub_generate_plate (the plate), then
   //   hub_generate_clip with that still's id (the motion), and GEN.get(CLIP_ID) draws it here.
   //
   //   With no clip baked yet the beat still draws a designed panel, not a black frame, so the film is watchable while
@@ -87,12 +98,18 @@
   // film is scrubbed back to this beat. Nothing is stored between frames — the picture stays a pure function of t.
   const CLIP_ID = '';                  // e.g. 'clip_0007': the atlas id hub_gen_list reports
   const CLIP_IN = 5;                   // where the moving beat starts, in film time
+  // A generated clip is the SHOT, so this beat is full-frame by default: zoneFor() reads `layout` from the beat (an
+  // image_to_video beat is 'full') and clips to the whole frame. A paid clip is never a postage stamp in a cell.
+  const MOVING_BEAT = { id: 'b2', medium: 'image_to_video', grid: { cell: CELLS.moving, layout: 'full' } };
   function moving(t, C) {
     const s = t - CLIP_IN;
     const clip = CLIP_ID ? GEN.get(CLIP_ID) : null;
+    // the track's own beat, when a beat map exists; a guessed tempo when it does not. The map is in FILM time, so it is
+    // asked with t, not with the clip's local time s.
+    const hit = VHBEATS ? VHBEATS.pulseMap(t, BEATS.beat_times, { fallback: C ? C.pulse(t, 120) : 0 }) : (C ? C.pulse(t, 120) : 0);
     // The clip is drawn through a slow push of this film's own. A generated shot arrives with a small move already;
     // adding the beat's own scale makes it belong to the film instead of looking pasted in, and it costs one transform.
-    const push = 1 + Math.min(0.06, Math.max(0, s) * 0.012);
+    const push = 1 + Math.min(0.06, Math.max(0, s) * 0.012) + hit * 0.006;
     g.fillStyle = '#0e1118'; g.fillRect(0, 0, W, H);
     const drawBeat = (gg, cell) => {
       if (clip) {
@@ -104,13 +121,13 @@
         const k = C ? C.ease('outCubic', Math.min(1, Math.max(0, s) / 0.8)) : Math.min(1, Math.max(0, s) / 0.8);
         gg.save();
         gg.translate(cell.lw / 2, cell.lh / 2); gg.scale(push, push); gg.translate(-cell.lw / 2, -cell.lh / 2);
-        gg.globalAlpha = 0.16 + 0.06 * k; gg.fillStyle = '#ff7a3d';
+        gg.globalAlpha = 0.16 + 0.06 * k + hit * 0.08; gg.fillStyle = '#ff7a3d';
         gg.beginPath(); gg.arc(cell.lw / 2, cell.lh / 2, 120 + k * 20, 0, Math.PI * 2); gg.fill();
         gg.restore();
         gg.globalAlpha = 1;
       }
     };
-    if (VHGRID && GRID) VHGRID.zone(g, GRID, CELLS.moving, drawBeat);
+    if (VHGRID && GRID) VHGRID.zoneFor(g, GRID, MOVING_BEAT, drawBeat);
     else drawBeat(g, { lw: W, lh: H });
     if (C) C.vignette(g, W, H, { amount: 0.3 });
   }
@@ -162,6 +179,8 @@
     await loadGen();
     const gridLib = await loadGrid();
     if (gridLib) { VHGRID = gridLib; GRID = gridLib.buildGrid({ w: W, h: H }); }
+    const beats = await loadBeats();
+    VHBEATS = beats.lib; BEATS = beats.map;
     await document.fonts.ready;
     window.renderOut(0);
     window.READY = true;

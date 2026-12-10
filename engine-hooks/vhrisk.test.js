@@ -1,7 +1,7 @@
 // Tests for vhrisk.js — the plan checker. Every case is a real failure mode this fork has shipped at least once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scorePlan, checkVariation, gate, scanText, MEDIA, GENERATED_MEDIA, verdictFor } from './vhrisk.js';
+import { scorePlan, checkVariation, checkBrandMarks, checkProductReference, textFilmKind, gate, scanText, MEDIA, GENERATED_MEDIA, verdictFor } from './vhrisk.js';
 
 const beat = (o = {}) => ({ t0: 0, t1: 3, medium: 'image_to_video', why: 'it earns its place', payoff: 'the jar', ...o });
 
@@ -163,4 +163,64 @@ test('the patterns the craft doc recommends all survive the variety checker', ()
     const v = checkVariation(beats);
     assert.equal(v.ok, true, `the ${name} pattern is refused: ${v.issues.map((i) => i.detail).join('; ')}`);
   }
+});
+
+test('a short film that is mostly text cards is refused outright, not averaged away', () => {
+  // the CocaCola shape: four text beats and two pictures, every beat with a reason, so the average looks fine
+  const beats = [
+    beat({ id: 'b1', t0: 0, t1: 2.5, medium: 'kinetic_type', description: 'the hook', why: 'grab attention', payoff: 'the line', camera: 'push' }),
+    beat({ id: 'b2', t0: 2.5, t1: 5.5, medium: 'image_to_video', description: 'the bottle', why: 'the product', payoff: 'the glint', camera: 'orbit' }),
+    beat({ id: 'b3', t0: 5.5, t1: 9, medium: 'kinetic_type', description: 'three words', why: 'the claim', payoff: 'COLD', camera: 'static' }),
+    beat({ id: 'b4', t0: 9, t1: 13, medium: 'motion_graphics', description: 'the pour', why: 'the action', payoff: 'the glass', camera: 'static' }),
+    beat({ id: 'b5', t0: 13, t1: 17, medium: 'kinetic_type', description: 'the brand', why: 'the hero', payoff: 'the lockup', camera: 'push', hero_moment: true }),
+    beat({ id: 'b6', t0: 17, t1: 20, medium: 'kinetic_type', description: 'the tagline', why: 'the close', payoff: 'the line', camera: 'static' }),
+  ];
+  const g = gate({ duration: 20, beats });
+  assert.equal(g.pass, false);
+  assert.ok(g.reasons.some((r) => /Too much of this short film is words/.test(r)), g.reasons.join(' | '));
+  // the same plan on a long, non-ad film is not refused by the typography rule (other rules may still speak)
+  assert.equal(textFilmKind({ duration: 90, beats }), '');
+});
+
+test('a brand-named ad cannot redraw its own logo in code', () => {
+  const plan = {
+    title: 'CocaCola Taster Demo', duration: 20,
+    beats: [
+      beat({ id: 'b1', t0: 0, t1: 3, medium: 'image_to_video', description: 'the bottle on a table' }),
+      beat({ id: 'b2', t0: 3, t1: 6, medium: 'kinetic_type', description: 'The Coca-Cola logo assembles — red disc, white ribbon, Spencerian script' }),
+    ],
+  };
+  const r = checkBrandMarks(plan);
+  assert.equal(r.ok, false);
+  assert.equal(r.issues[0].kind, 'drawn_logo');
+  assert.match(r.issues[0].detail, /asset, not a drawing/);
+  assert.ok(gate(plan).reasons.some((x) => /brand mark is an asset/.test(x)));
+});
+
+test('a logo named only in the beat name is still a drawn mark', () => {
+  const plan = {
+    title: 'CocaCola Taster Demo', duration: 6,
+    beats: [beat({ id: 'b1', t0: 0, t1: 3, medium: 'kinetic_type', name: 'Coca-Cola logo' })],
+  };
+  assert.equal(checkBrandMarks(plan).ok, false, 'the beat name is where a logo beat usually says what it is');
+});
+
+test('a made-up lockup in a film with no brand name is a design, not a trademark', () => {
+  const plan = {
+    title: 'Verdant', duration: 12,
+    beats: [beat({ id: 'b1', t0: 0, t1: 3, medium: 'motion_graphics', description: 'the lockup assembles', payoff: 'the wordmark' })],
+  };
+  assert.equal(checkBrandMarks(plan).ok, true);
+});
+
+test('a named product invented from text alone is flagged with the still that fixes it', () => {
+  const plan = {
+    title: 'CocaCola Taster Demo', duration: 6,
+    beats: [beat({ id: 'b1', t0: 0, t1: 6, medium: 'text_to_video', description: 'a condensation-beaded glass Coca-Cola bottle, slow orbit' })],
+  };
+  const r = checkProductReference(plan);
+  assert.equal(r.ok, false);
+  assert.match(r.issues[0].detail, /hub_generate_plate/);
+  // with a plate recorded, the same beat is legitimate: the still is the reference
+  assert.equal(checkProductReference({ ...plan, plates: [{ file: 'gen/plate.png' }] }).ok, true);
 });

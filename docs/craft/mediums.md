@@ -10,10 +10,10 @@ every beat becomes the same thing: a clip with a caption on it. That is what mak
 | medium | best when | watch out |
 |---|---|---|
 | `footage` | the subject is real and the camera is the point | needs real motion; a still shot held for 3 s is a photograph |
-| `image_to_video` | **the default move for any still you made. A photograph that has been on screen for a moment should start breathing** | you cannot make it move without a still first, so a beat with no plate is `text_to_video` |
-| `text_to_video` | the beat needs a thing that cannot be drawn or typed, and you have no still yet | costs money per clip. Not a background. Only for a beat whose whole point is the thing moving |
-| `kinetic_type` | **the words are the idea** | only if the line is short enough to read once |
-| `motion_graphics` | you need to show how something is built, assembled or measured | hand-drawn, so it must be designed rather than defaulted |
+| `image_to_video` | **the default move for any still you made. A photograph that has been on screen for a moment should start breathing** | you cannot make it move without a still first, so a beat with no plate is `text_to_video`. Full-frame by default: it is the shot, never an inset |
+| `text_to_video` | the beat needs a thing that cannot be drawn or typed, and you have no still yet | costs money per clip. Not a background. Only for a beat whose whole point is the thing moving. Full-frame, and never a named product invented from text alone |
+| `kinetic_type` | **the words are the idea** | only if the line is short enough to read once. Never a brand's logo — a mark is an asset, not a drawing |
+| `motion_graphics` | you need to show how something is built, assembled or measured | hand-drawn, so it must be designed rather than defaulted. Never a trademark or a packshot |
 | `diagram` | the subject is a process, a structure or a set of parts | needs labels or it is decoration |
 | `chart` | you are making a numeric claim | a bar with no number is an illustration, not an argument |
 | `none` | a deliberate black frame or a pure-light beat | rare; use it as punctuation, not as filler |
@@ -58,6 +58,20 @@ still beats there are*, not against the whole plan. A film with five still beats
 section exists to prevent; a film with five moving stills that each carry a different idea is the target. Four or more
 generated clips is a montage, and the checker says so.
 
+**Full-frame, always.** A generated clip is the shot: `grid.layout: 'full'` (the default), drawn through
+`VHGRID.zoneFor(g, GRID, beat, …)` with `cover`. Composing one into a cell is refused as `small_media` before a frame is
+bought, because the result is a small paid picture in a corner with the rest of the frame black. If a clip is meant to be
+an inset, it is not the beat — it is a layer inside a beat that already fills the frame.
+
+**A brand's own mark is never drawn.** A logo, wordmark or packshot in `kinetic_type`, `motion_graphics`, `diagram` or
+`chart` is refused: the letterforms and proportions are the brand, and a hand-drawn approximation is a knock-off. Use the
+real asset the user has, or a generated still of the product animated with `image_to_video`. The checker only fires when
+the beat names the film's own brand — a made-up lockup for a film that never names a trademark is a design, not a copy.
+
+**A named product needs a reference.** `text_to_video` of "a Coca-Cola bottle" with no still on record is flagged: with
+nothing to look at, the model invents a bottle with the wrong label. The fix is one still of the real thing, then
+`image_to_video`. A plate in `plan.plates` is the record that the reference exists.
+
 **Cost.** Each clip is about two cents and about five seconds. The planner prices the whole plan before anything is
 generated and says so in the summary. If the plan is refused on cost, the fix is fewer clip beats, not cheaper ones.
 
@@ -66,7 +80,7 @@ generated and says so in the summary. If the plan is refused on cost, the fix is
 An `image_to_video` beat is not one step. It is three, and skipping the middle one is why moving beats come out wrong:
 
 ```
-1. still      hub_generate_still          the plate: the picture, posed the way you want it
+1. still      hub_generate_plate          the plate: the picture, posed the way you want it
 2. motion     hub_generate_clip {plateId}  animate that plate: camera move, what changes
 3. draw       GEN.get(id).drawFit(g, s)   the clip's own second is (film time - where the beat starts)
 ```
@@ -143,6 +157,10 @@ text_to_video (the action) → diagram (why it works) → kinetic_type (the rule
 - **The texture film.** Every beat is an abstract dark shot because the footage was easy to generate. Beautiful, and it
   says nothing.
 - **The empty diagram.** A `diagram` beat with no labels, or a `chart` with no numbers. Drawn is not the same as designed.
+- **The postage stamp.** A generated clip or the hero drawn small inside a cell while the rest of the frame stays empty.
+  The money was spent and the shot is a thumbnail. Full-frame or don't buy it.
+- **The drawn logo.** Code asked to redraw a brand's mark — the red disc, the ribbon, the script — and producing a
+  knock-off. A trademark is a file, not a shape.
 
 ## Writing a beat that holds
 

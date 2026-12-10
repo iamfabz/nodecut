@@ -301,6 +301,60 @@ function checkVariation(plan) {
   return { ok: issues.length === 0, issues };
 }
 
+// 7. drawn brand marks: a logo is an asset, not a drawing.
+//
+// "The Coca-Cola logo assembles in the centre — the red disc, the white ribbon, the Spencerian script" is a beat that
+// asks code to redraw a trademark. It will look like a knock-off, because it is one: the letterforms, the proportions and
+// the ribbon are the brand, and a hand-drawn approximation of them is the clearest possible tell that nobody had the
+// real asset. A logo beat must use the real file (footage, or a still the film loads), never kinetic type or graphics.
+const BRAND_RE = /\b(logo|wordmark|logotype|packshot|brand mark|trademark)\b/i;
+const DRAW_MEDIA = ['kinetic_type', 'motion_graphics', 'diagram', 'chart', 'none'];
+
+function checkBrandMarks(plan) {
+  const beats = beatsOf(plan);
+  const issues = [];
+  // the brand the film is named for: "CocaCola Taster Demo" -> "cocacola". A wordmark drawn for the film's own name is
+  // the trademark case; a made-up lockup in a plan that never names a brand is a design, not a copy.
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const brand = norm((plan && (plan.brand || String(plan.title || '').split(/\s+/)[0])) || '');
+  beats.forEach((b, i) => {
+    // why is not scanned: "no logo, no product yet" is a plan saying the opposite of the mistake
+    const text = [b.name, b.description, b.payoff, b.support].filter(Boolean).join(' ');
+    const hit = text.match(BRAND_RE);
+    if (!hit) return;
+    if (!DRAW_MEDIA.includes(mediumOf(b))) return;
+    const named = brand.length >= 4 && norm(text).includes(brand);
+    if (!named) return;
+    issues.push({
+      kind: 'drawn_logo', at: i,
+      detail: `beat ${b.id || i + 1} draws a ${hit[0].toLowerCase()} in ${mediumOf(b)} — a brand mark is an asset, not a drawing. Use the real logo file (footage) or a generated still of the product; never redraw a trademark in code`,
+    });
+  });
+  return { ok: issues.length === 0, issues };
+}
+
+// 8. unreferenced product: a named product invented by text-to-video has no reference, so it comes back "a cola bottle"
+// with the wrong label. The fix is always the same: make the still from the real thing, then animate that still.
+function checkProductReference(plan) {
+  const beats = beatsOf(plan);
+  const issues = [];
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const title = String((plan && plan.title) || '').split(/\s+/)[0];
+  const brand = norm(plan && plan.brand ? plan.brand : title);
+  if (brand.length < 4) return { ok: true, issues };
+  const hasPlate = Array.isArray(plan && plan.plates) && plan.plates.length > 0;
+  beats.forEach((b, i) => {
+    if (mediumOf(b) !== 'text_to_video' || hasPlate) return;
+    const text = [b.name, b.description, b.payoff].filter(Boolean).join(' ');
+    if (!norm(text).includes(brand)) return;
+    issues.push({
+      kind: 'unreferenced_product', at: i,
+      detail: `beat ${b.id || i + 1} invents "${title}" from text alone — a named product needs a real reference. Generate a still of the actual product (hub_generate_plate), then animate it with image_to_video`,
+    });
+  });
+  return { ok: issues.length === 0, issues };
+}
+
 // ---- the gate --------------------------------------------------------------------------------------------
 
 // gate(plan, opts) -> { pass, score, reasons }. A plan at or above `maxAverage` does not get built.
@@ -308,6 +362,7 @@ function gate(plan, opts = {}) {
   const max = opts.maxAverage ?? 4.0;
   const score = scorePlan(plan, opts);
   const variation = checkVariation(plan);
+  const brand = checkBrandMarks(plan);
   const reasons = [];
   if (score.empty) return { pass: false, score, variation, reasons: ['The plan has no beats'] };
   if (score.average >= max) reasons.push(`Slideshow risk ${score.average} is at or above the limit (${max})`);
@@ -316,7 +371,30 @@ function gate(plan, opts = {}) {
   if (score.dimensions.repetition.score >= 3) reasons.push(`Too repetitive: ${score.dimensions.repetition.reason}`);
   if (score.verdict === 'fail') reasons.push('Verdict: fail — the plan repeats itself in a way a viewer will notice');
   if (!variation.ok) reasons.push(`${variation.issues.length} variation issue(s): ` + variation.issues.slice(0, 3).map((i) => i.detail).join('; '));
-  return { pass: reasons.length === 0, score, variation, reasons };
+  // Typography is the dimension an average dilutes: four text cards and two pictures can still average "acceptable"
+  // while the film is a slideshow. In a short film, an ad or anything claiming cinematic treatment there is no room for
+  // that argument — more than 60% text-led beats is refused outright.
+  const kind = textFilmKind(plan, opts);
+  if (kind && score.dimensions.typography_overreliance.score >= 4) {
+    reasons.push(`Too much of this ${kind} is words: ${score.dimensions.typography_overreliance.reason}. Replace at least one text-led beat with a visual one — a diagram, motion graphics, footage or a generated shot — before building it`);
+  }
+  if (!brand.ok) reasons.push(...brand.issues.map((i) => i.detail));
+  return { pass: reasons.length === 0, score, variation, brand, reasons };
+}
+
+// textFilmKind(plan, opts) -> 'short film' | 'ad' | 'cinematic film' | ''.
+// The label only decides whether the typography gate is strict; a long documentary may legitimately be word-led.
+function textFilmKind(plan, opts = {}) {
+  const beats = beatsOf(plan);
+  const stated = Number(plan && plan.duration);
+  const end = beats.reduce((n, b) => Math.max(n, Number(b.t1) || 0), 0);
+  const dur = Number.isFinite(stated) && stated > 0 ? stated : end;
+  const kind = String(opts.kind || (plan && (plan.kind || plan.type)) || '').toLowerCase();
+  if (/\b(ad|ads|advert|advertisement|promo|commercial|launch|spot|social)\b/.test(kind)) return 'ad';
+  const family = String(opts.renderer || (plan && plan.renderer) || '').toLowerCase();
+  if (family.includes('cinematic')) return 'cinematic film';
+  if (dur > 0 && dur <= 30) return 'short film';
+  return '';
 }
 
 const VHRISK = {
@@ -325,6 +403,9 @@ const VHRISK = {
   GENERATED_MEDIA,
   scorePlan,
   checkVariation,
+  checkBrandMarks,
+  checkProductReference,
+  textFilmKind,
   scanText,
   gate,
   verdictFor,
@@ -335,4 +416,4 @@ const VHRISK = {
 // Also reachable as a global, so a classic <script> film can use it after a one-time dynamic import.
 if (typeof window !== 'undefined') window.VHRISK = VHRISK;
 export default VHRISK;
-export { MEDIA, MEDIUM_FAMILY, GENERATED_MEDIA, scorePlan, checkVariation, scanText, gate, verdictFor };
+export { MEDIA, MEDIUM_FAMILY, GENERATED_MEDIA, scorePlan, checkVariation, checkBrandMarks, checkProductReference, textFilmKind, scanText, gate, verdictFor };

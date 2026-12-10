@@ -50,7 +50,8 @@ export function build(plan, opts = {}) {
       t0: Number.isFinite(b.t0) ? b.t0 : null,
       t1: Number.isFinite(b.t1) ? b.t1 : null,
       medium: b.medium || '',
-      cell: b.grid.cell, anchor: b.grid.anchor, valign: b.grid.valign,
+      cell: b.grid.cell, layout: b.grid.layout, hero: !!b.hero_moment,
+      anchor: b.grid.anchor, valign: b.grid.valign,
     })),
     issues: check.issues,
   };
@@ -78,9 +79,10 @@ export function syncPlan(folder, record) {
   const beats = plan.beats.map((b, i) => {
     const r = byId.get(b.id || '#' + i);
     if (!r) return b;
-    if (b.grid && b.grid.cell === r.cell) return b;
+    const same = b.grid && b.grid.cell === r.cell && b.grid.layout === r.layout;
+    if (same) return b;
     changed = true;
-    return { ...b, grid: { cell: r.cell, anchor: r.anchor, valign: r.valign } };
+    return { ...b, grid: { cell: r.cell, layout: r.layout, anchor: r.anchor, valign: r.valign } };
   });
   const grid = { preset: record.preset, signature: record.signature, cells: record.grid.cells.length, image: GRID_PNG };
   if (!changed && plan.grid && plan.grid.signature === grid.signature) return plan;
@@ -119,7 +121,10 @@ export function status(folder) {
   const stale = !!signature && signature !== rec.signature;
   // Check the cells that are ON DISK, not the ones the plan would produce: a record that quietly lost a beat is exactly
   // the failure this gate exists to catch, and re-deriving from the plan would hide it.
-  const stored = (rec.beats || []).map((b) => ({ id: b.id, grid: { cell: b.cell } }));
+  const stored = (rec.beats || []).map((b) => ({
+    id: b.id, medium: b.medium, hero_moment: !!b.hero,
+    grid: { cell: b.cell, layout: b.layout },
+  }));
   const issues = checkGrid(stored, rec.grid).issues;
   const planIds = ((plan && plan.beats) || []).map((b) => b.id).filter(Boolean);
   const storedIds = new Set(stored.map((b) => b.id));
@@ -175,6 +180,15 @@ export function requireGrid(folder) {
   if (bad.length) {
     throw Object.assign(new Error('The shotgrid does not cover every beat: ' + bad.map((i) => i.detail).join('; ') + '. ' + FIX), { code: 409 });
   }
+  // A generated clip or the hero composed into a cell is the "postage stamp in a corner" failure: the paid shot is a
+  // small picture while the rest of the frame stays empty. It is refused here, before money is spent, not linted after.
+  const small = st.issues.filter((i) => i.kind === 'small_media');
+  if (small.length) {
+    throw Object.assign(new Error(
+      'The shotgrid composes generated or hero media into a cell: ' + small.map((i) => i.detail).join('; ')
+      + '. Set grid.layout to "full" on those beats (the default) and rebuild with hub_shotgrid({project, rebuild:true}).'
+    ), { code: 409 });
+  }
   return st;
 }
 
@@ -228,10 +242,38 @@ export async function ensurePng(folder, opts = {}) {
   } finally { try { await browser.close(); } catch { } }
 }
 
-// auditSource(source, plan, grid) -> does the film's code actually use the grid?
-// A text check cannot prove a picture obeys a composition, so this is a lint with two honest answers: the film never
-// touches the grid (an error), or it misses a beat id (a warning). It runs when a render is queued.
-export function auditSource(source, plan, grid) {
+// auditSource(source, plan, grid, folder) -> does the film's code actually use the grid, its sound, and its media?
+// A text check cannot prove a picture obeys a composition, so this is a lint with honest answers: the film never touches
+// the grid (an error), or it misses a beat id / never loads the audio that exists / letterboxes the paid clip (warnings).
+// It runs when a render is queued and its output is a note on the job.
+const AUDIO_RE = /\.(wav|mp3|m4a|ogg|flac|aac)$/i;
+
+// audioOnDisk(folder) -> the sound files a film could load, ignoring the hub's own mix (audio/mix.*) and hidden folders.
+function audioOnDisk(folder) {
+  if (!folder) return [];
+  const out = [];
+  const seen = new Set();
+  const walk = (dir, depth) => {
+    if (depth > 2) return;
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of list) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!['gen', 'render', 'vhaudio', 'node_modules', 'out'].includes(e.name)) walk(full, depth + 1);
+        continue;
+      }
+      if (!AUDIO_RE.test(e.name) || /^mix\./i.test(e.name) || seen.has(e.name)) continue;
+      seen.add(e.name);
+      out.push(path.relative(folder, full));
+    }
+  };
+  walk(folder, 0);
+  return out;
+}
+
+export function auditSource(source, plan, grid, folder) {
   const src = String(source || '');
   const beats = Array.isArray(plan && plan.beats) ? plan.beats : [];
   const usesGrid = /\bVHGRID\b|\bvhgrid\b/.test(src);
@@ -242,7 +284,20 @@ export function auditSource(source, plan, grid) {
   if (!usesGrid) issues.push({ kind: 'no_grid', detail: 'film.js never loads vhgrid.js — every beat must draw through VHGRID.zone(), VHGRID.gridKinetic() or VHGRID.gridCine()' });
   if (missing.length) issues.push({ kind: 'beat_missing', detail: `film.js never names ${missing.join(', ')} — those beats have no home in the code` });
   if (usesGrid && cells.length && cellHits === 0) issues.push({ kind: 'no_cells', detail: 'film.js loads the grid but never names a cell id' });
-  return { ok: issues.length === 0, usesGrid, missing, cellHits, issues };
+
+  // sound that exists but is never loaded: the film is timed to nothing and renders silent over its own music
+  const audio = audioOnDisk(folder);
+  const loadsAudio = /\bnew\s+Audio\s*\(|<audio|decodeAudioData|createBufferSource|OfflineAudioContext|\.wav\b|\.mp3\b/i.test(src);
+  if (audio.length && !loadsAudio) {
+    issues.push({ kind: 'audio_unused', detail: `the film has ${audio.length} sound file${audio.length === 1 ? '' : 's'} (${audio.slice(0, 4).join(', ')}) and film.js never loads one — the cuts are not on the music` });
+  }
+
+  // a paid clip letterboxed inside a cell: contain is the tell, cover is the fix
+  const hasMedia = /gen\/|\.mp4\b|\.webm\b|drawImage\s*\(/i.test(src);
+  if (hasMedia && /\bcontain\b/.test(src) && !/\bcover\b/.test(src)) {
+    issues.push({ kind: 'contained_media', detail: 'film.js draws media with "contain" and never with "cover" — a generated clip is being letterboxed instead of filling its shot' });
+  }
+  return { ok: issues.length === 0, usesGrid, missing, cellHits, audio, issues };
 }
 
 // routes(route, project, readBody) — the hub endpoints behind hub_shotgrid.

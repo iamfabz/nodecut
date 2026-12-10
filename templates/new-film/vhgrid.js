@@ -12,6 +12,11 @@
 //   - no still, clip or text-to-video is generated until that image exists and still matches the plan;
 //   - drawing goes through zone() / gridKinetic(), which CLIP to the cell, so a beat physically cannot spill.
 //
+// One exception, and it is the important one: generated media (image_to_video, text_to_video) and the hero moment are
+// FULL-FRAME by default. Their cell still records the walk position, but the picture covers the whole frame — a paid
+// clip is the subject of its shot, never a postage stamp in a corner with the rest of the frame black. A beat can opt
+// into a cell with grid.layout: 'cell', and checkGrid() refuses that for generated or hero beats.
+//
 // Kinetic type is included on purpose. Type is the beat that drifts most, so it is the one that most needs a cell.
 //
 // Pure functions, no browser, no clock, no randomness: the same plan always produces the same grid and the same
@@ -36,9 +41,54 @@ const CELL_ORDER = {
   cinematic: ['B2', 'A1', 'C4', 'A4', 'C1', 'B1', 'B3', 'A2', 'C2', 'A3', 'C3', 'B4'],
 };
 
+// Generated video is not a sticker. A clip or a hero shot is the frame's subject, so it defaults to FULL-FRAME:
+// the cell still records where it sits in the walk, but the picture covers the whole frame. This is the rule that
+// stops the failure where a paid product shot is drawn as a postage stamp in a corner while 90% of the frame is black.
+// A director can still ask for an inset with grid.layout: 'cell' — checkGrid() then refuses it for a generated or
+// hero beat, because the exception is the mistake, not the rule.
+export const FULL_MEDIA = ['image_to_video', 'text_to_video'];
+
+// layoutOf(beat) -> 'full' | 'cell'. Explicit wins; otherwise hero and generated media are full, everything else
+// is composed inside its cell.
+export function layoutOf(b) {
+  if (!b) return 'cell';
+  const explicit = b.grid && b.grid.layout;
+  if (explicit === 'full' || explicit === 'cell') return explicit;
+  if (b.hero_moment) return 'full';
+  if (FULL_MEDIA.includes(b.medium)) return 'full';
+  return 'cell';
+}
+
+// fullRect(grid) -> the whole frame as a cell-shaped rect, so zone()/gridCine() can draw a full-bleed beat with the
+// same code path as a cell beat.
+export function fullRect(grid) {
+  return {
+    id: 'FULL', col: -1, row: -1,
+    x: 0, y: 0, w: grid.w, h: grid.h,
+    cx: Math.round(grid.w / 2), cy: Math.round(grid.h / 2),
+    nx: 0, ny: 0, nw: 1, nh: 1,
+    anchor: 'center', valign: 'middle',
+  };
+}
+
 // ---- geometry ---------------------------------------------------------------------------------------------
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+// rectFor(grid, cellId, opts) -> the rect a draw is clipped to. opts.full (or opts.layout === 'full') means the whole
+// frame, so a full-bleed beat goes through exactly the same clipped path as a cell beat and can never half-draw.
+export function rectFor(grid, cellId, opts = {}) {
+  if (opts.full || opts.layout === 'full') return fullRect(grid);
+  return cellOf(grid, cellId);
+}
+
+// zoneFor(g, grid, beat, draw, opts) -> draw one beat where its own layout says it goes. This is the call a film should
+// make when it has the beat object: the beat's `grid.layout` decides full-frame or cell, and the film does not have to
+// remember which mediums are full. A film that passes a bare cell id keeps the old behaviour.
+export function zoneFor(g, grid, beat, draw, opts = {}) {
+  const cell = beat && beat.grid ? beat.grid.cell : beat;
+  return zone(g, grid, cell, draw, { ...opts, full: layoutOf(beat) === 'full' });
+}
 
 // buildGrid({ preset, w, h, margin }) -> the grid, in pixels, for one frame size.
 export function buildGrid(opts = {}) {
@@ -141,6 +191,7 @@ export function assignBeats(beats, grid) {
       ...b,
       grid: {
         cell: id,
+        layout: layoutOf(b),
         anchor: (b && b.grid && b.grid.anchor) || cell.anchor,
         valign: (b && b.grid && b.grid.valign) || cell.valign,
       },
@@ -157,6 +208,14 @@ export function checkGrid(beats, grid) {
     const id = b && b.grid && b.grid.cell;
     if (!id) { issues.push({ kind: 'missing', at: i, detail: `beat ${b && b.id ? b.id : i + 1} has no grid cell` }); run = 1; return; }
     if (!hasCell(grid, id)) { issues.push({ kind: 'unknown', at: i, detail: `beat ${b.id || i + 1} is in cell ${id}, which this grid does not have` }); run = 1; return; }
+    // A generated or hero beat that is composed into a cell is a postage stamp: the paid shot becomes a small picture in
+    // a corner while the rest of the frame stays empty. Full-frame is the rule; an explicit inset is the mistake.
+    const full = layoutOf(b) === 'full';
+    if (!full && (b.hero_moment || FULL_MEDIA.includes(b.medium))) {
+      issues.push({ kind: 'small_media', at: i, detail: `beat ${b.id || i + 1} is ${b.hero_moment ? 'the hero' : b.medium} but laid out in cell ${id} — generated and hero media are full-frame (grid.layout: 'full')` });
+    }
+    // full-frame beats do not share a place with anything: the cell is only the walk position, not where it draws
+    if (full || (i > 0 && layoutOf(list[i - 1]) === 'full')) { run = 1; return; }
     const prevId = i > 0 && list[i - 1].grid ? list[i - 1].grid.cell : null;
     run = prevId === id ? run + 1 : 1;
     if (run === 3) issues.push({ kind: 'same_cell', at: i, detail: `beats ${i - 1}–${i + 1} all sit in cell ${id}` });
@@ -178,7 +237,7 @@ export function gridSignature(grid, beats) {
   const parts = [
     GRID_VERSION, grid ? grid.preset : '', grid ? grid.cols : '', grid ? grid.rows : '',
     grid ? grid.w : '', grid ? grid.h : '',
-    ...(Array.isArray(beats) ? beats : []).map((b) => `${(b && b.id) || ''}:${(b && b.grid && b.grid.cell) || '-'}:${t(b && b.t0)}-${t(b && b.t1)}`),
+    ...(Array.isArray(beats) ? beats : []).map((b) => `${(b && b.id) || ''}:${(b && b.grid && b.grid.cell) || '-'}:${layoutOf(b)}:${t(b && b.t0)}-${t(b && b.t1)}`),
   ];
   const s = parts.join('|');
   let h = 2166136261 >>> 0;
@@ -191,7 +250,7 @@ export function gridSignature(grid, beats) {
 // zone(g, grid, cell, draw) clips the canvas to the cell, moves the origin to its top-left, and calls draw(g, cell).
 // Whatever the callback paints cannot leave the cell. This is the only sanctioned way to draw a beat.
 export function zone(g, grid, cellId, draw, opts = {}) {
-  const c = cellOf(grid, cellId);
+  const c = rectFor(grid, cellId, opts);
   const pad = Number.isFinite(opts.pad) ? opts.pad : 0;
   g.save();
   g.beginPath();
@@ -209,7 +268,7 @@ export function zone(g, grid, cellId, draw, opts = {}) {
 // kinetic() under the cell's clip. Pass { craft } or let it read window.VHCRAFT. Without either it still draws, centred
 // in the cell, so a film never breaks because a library was missing.
 export function gridKinetic(g, grid, cellId, words, t, opts = {}) {
-  const c = cellOf(grid, cellId);
+  const c = rectFor(grid, cellId, opts);
   const craft = opts.craft || (typeof window !== 'undefined' ? window.VHCRAFT : null);
   const pad = Number.isFinite(opts.pad) ? opts.pad : Math.round(Math.min(c.w, c.h) * 0.07);
   const innerW = Math.max(1, c.w - pad * 2), innerH = Math.max(1, c.h - pad * 2);
@@ -250,7 +309,7 @@ export function gridKinetic(g, grid, cellId, words, t, opts = {}) {
 // Pass { cine } to supply the module, or let it read window.VHCINE. Without either it falls back to gridKinetic(), so a
 // film never breaks because a library was missing.
 export function gridCine(g, grid, cellId, spec = {}, t = 0, opts = {}) {
-  const c = cellOf(grid, cellId);
+  const c = rectFor(grid, cellId, opts);
   const cine = opts.cine || (typeof window !== 'undefined' ? window.VHCINE : null);
   // Edge to edge by default: the rig fits the type inside the cell itself (86% x 70%), so an inset here would only
   // add a dark border around the shot. Pass { pad } to inset it deliberately.
@@ -296,7 +355,9 @@ export function gridSVG(grid, opts = {}) {
   const BAND = 56, bandY = h - BAND;
   const beats = Array.isArray(opts.beats) ? opts.beats : [];
   const byCell = new Map();
+  const fullBeats = [];
   for (const b of beats) {
+    if (layoutOf(b) === 'full') { fullBeats.push(b); continue; }
     const id = b.cell || (b.grid && b.grid.cell);
     if (!id) continue;
     if (!byCell.has(id)) byCell.set(id, []);
@@ -341,13 +402,29 @@ export function gridSVG(grid, opts = {}) {
     });
   }
 
+  // full-frame beats: they are the frame, so they are drawn as a band over the grid rather than a chip in a cell.
+  // Amber, because it is the layer that sits on top of the composition instead of inside it.
+  if (fullBeats.length) {
+    out.push(`<rect x="6" y="6" width="${w - 12}" height="${h - 12}" fill="none" stroke="#ffab00" stroke-opacity="0.55" stroke-width="3" stroke-dasharray="18 10"/>`);
+    const chipH = 30, fs = 17;
+    fullBeats.forEach((b, i) => {
+      const t0 = Number.isFinite(b.t0) ? fmt(b.t0) : '?';
+      const t1 = Number.isFinite(b.t1) ? fmt(b.t1) : '?';
+      const label = `${b.id || 'b?'}  ${t0}–${t1}s  ${b.medium || ''}  · FULL FRAME`;
+      const chipW = Math.min(w - 48, 20 + label.length * fs * 0.56);
+      const x = w - 24 - chipW, y = grid.safe.y + 10 + i * (chipH + 6);
+      out.push(`<rect x="${x}" y="${y}" width="${chipW}" height="${chipH}" rx="5" fill="#ffab00" fill-opacity="0.14" stroke="#ffab00" stroke-opacity="0.6"/>`);
+      out.push(`<text x="${x + 10}" y="${y + chipH * 0.7}" fill="#ffd27a" font-size="${fs}" font-family="ui-monospace, Menlo, Consolas, monospace">${xml(label)}</text>`);
+    });
+  }
+
   // the slate: the film's name on the left, the signature on the right, in the strip under the safe area
   const title = opts.title || 'shot grid';
   const sig = opts.signature || gridSignature(grid, beats);
   out.push(`<rect x="0" y="${bandY}" width="${w}" height="${BAND}" fill="#05070c"/>`);
   out.push(`<line x1="0" y1="${bandY}" x2="${w}" y2="${bandY}" stroke="#00e5ff" stroke-opacity="0.28" stroke-width="2"/>`);
   out.push(`<text x="24" y="${bandY + 24}" fill="#f0ebe0" font-size="22" font-weight="700">${xml(title)}</text>`);
-  out.push(`<text x="24" y="${bandY + 45}" fill="#7f93a8" font-size="14" font-family="ui-monospace, Menlo, Consolas, monospace">${xml(`${grid.preset} ${grid.cols}×${grid.rows} · ${beats.length} beats · every beat draws inside its cell`)}</text>`);
+  out.push(`<text x="24" y="${bandY + 45}" fill="#7f93a8" font-size="14" font-family="ui-monospace, Menlo, Consolas, monospace">${xml(`${grid.preset} ${grid.cols}×${grid.rows} · ${beats.length} beats · ${fullBeats.length} full-frame · every beat has a cell`)}</text>`);
   out.push(`<text x="${w - 24}" y="${bandY + 36}" fill="#7f93a8" font-size="16" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">${xml('sig ' + sig)}</text>`);
   out.push('</svg>');
   return out.join('\n');
@@ -356,7 +433,7 @@ export function gridSVG(grid, opts = {}) {
 // describe(grid, beats) -> one line for a tool reply or a log.
 export function describe(grid, beats) {
   const list = Array.isArray(beats) ? beats : [];
-  const map = list.map((b) => `${b.id || '?'} ${(b.grid && b.grid.cell) || '-'}`).join(' · ');
+  const map = list.map((b) => `${b.id || '?'} ${(b.grid && b.grid.cell) || '-'}${layoutOf(b) === 'full' ? '·full' : ''}`).join(' · ');
   return `${grid.preset} ${grid.cols}×${grid.rows} · ${list.length} beats · ${map}`;
 }
 
@@ -364,10 +441,10 @@ export function describe(grid, beats) {
 // does) and `import VHGRID from './vhgrid.js'` must both work. A missing named export is silent — the film falls back to
 // full-frame drawing and looks uncomposed, which is exactly the bug this module exists to stop.
 export const VHGRID = {
-  GRID_VERSION, GRID_PRESETS, DEFAULT_PRESET,
-  buildGrid, hasCell, cellOf, rectOf, anchorPoint,
-  assignBeats, checkGrid, gridSignature,
-  zone, gridKinetic, gridCine, gridSVG, describe,
+  GRID_VERSION, GRID_PRESETS, DEFAULT_PRESET, FULL_MEDIA,
+  buildGrid, hasCell, cellOf, rectOf, anchorPoint, fullRect, rectFor,
+  layoutOf, assignBeats, checkGrid, gridSignature,
+  zone, zoneFor, gridKinetic, gridCine, gridSVG, describe,
 };
 
 // Reachable as a global too, so a classic <script> film can use it after a one-time dynamic import.

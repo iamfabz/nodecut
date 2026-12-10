@@ -12,6 +12,7 @@ import { project, rescanProject } from './scan.js';
 import { guardState, guardTrack, guardUntrack } from './guard.js';
 import { ramHogsNow, ramNote } from './ramhogs.js';
 import { planOf, read as readShotgrid, auditSource } from './shotgrid.js';
+import { audit as auditPicture } from './frameaudit.js';
 import { vhDir, list as listNotes, update as updateNote } from './notes.js';
 import { DATA_DIR, HUB_DIR, readJson, readVersionList, writeJson, run, TOOLS, now, pLimit, refersToHub, isInside } from './util.js';
 import { audioOf } from './live.js';
@@ -88,9 +89,9 @@ function gridNote(p) {
     if (!rec) return 'No shotgrid for this film yet — hub_shotgrid({project}) draws it from plan.json. Stills and clips stay refused until it exists.';
     const src = FILM_SOURCES.map(f => path.join(p.path, f)).find(f => fs.existsSync(f));
     if (!src) return null;
-    const a = auditSource(fs.readFileSync(src, 'utf8'), plan, rec.grid);
+    const a = auditSource(fs.readFileSync(src, 'utf8'), plan, rec.grid, p.path);
     if (a.ok) return null;
-    return 'Shot grid: ' + a.issues.map(i => i.detail).join('; ') + ' — every beat should draw through VHGRID.zone(), VHGRID.gridKinetic() or VHGRID.gridCine().';
+    return 'Film lint: ' + a.issues.map(i => i.detail).join('; ') + '.';
   } catch { return null; }
 }
 
@@ -455,6 +456,10 @@ async function register(p, job, file, vN, changedRanges, kind = 'final') {
   versions.push(entry); writeJson(vf, versions);
   job.linkedTo = linkOutput(file, { title: p.title || p.name, v: vN, kind });   // the global outputs folder: a hard link, no extra space
   job.output = entry.file; job.outputPath = file; job.version = vN;
+  // Is there a picture on screen? A film can render cleanly and still be empty, so a handful of frames are measured across
+  // the file. The note is attached to the job (hub_job and the review page show it); it never fails a render that exists.
+  const picture = await auditPicture(file).catch(() => null);
+  if (picture && picture.checked && !picture.ok) job.pictureNote = 'Picture check: ' + picture.summary;
   for (const id of job.notes || []) try { updateNote(p, id, { fixedIn: entry.file }, 'nodecut'); } catch { }
   // A real bug: v2's notes were fixed in v3 but nobody marked them, stayed "open", and the next request handed them
   // to Claude again together with v3's new notes. A new film version settles every note written before its render

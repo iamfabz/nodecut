@@ -62,6 +62,11 @@ that one guarantee.
 - **The shot grid** — saving a plan cuts the frame into named cells (A1 … C3) and pins every beat to one. A still or a
   clip is refused until `shotgrid.png` exists and still matches `plan.json`; a grid drawn before the beats changed is
   refused exactly like a missing one.
+- **Full-frame by default** — a generated clip and the hero moment are the shot, not a picture in a corner. Composing
+  one into a cell is refused as `small_media` before a plan is saved or a frame is bought.
+- **Words are not a look** — more than 60 % text-led beats in a short, ad or cinematic plan is refused outright, and a
+  brand's logo is never drawn from shapes: it is the real asset, or a still of the product animated with image-to-video.
+  A named product with no reference still on record is a warning that points at the fix.
 
 **Make**
 - **Live preview, no render** — plays from the page itself, frame-accurate, with sound, scenes and narration on a
@@ -75,6 +80,9 @@ that one guarantee.
 - **Generated media** — a still or a clip from a model, baked into sprite atlases so the film can still seek inside it.
   Behind four gates: off by default, the price on screen before the submit, a daily cap, and a one-still tunnel that
   closes at submit.
+- **Real beat sync** — `hub_beats` decodes the film's own track once and writes `audio/beats.json`: tempo, offset and
+  every beat time. The film cuts on the measured beats instead of a guessed 120 BPM, and never analyses audio inside
+  `renderOut(t)`, so a partial re-render still matches its neighbours.
 - **◈ Agent tab** — talk to OpenCode in the film's own folder: one turn at a time, a model picker, and the CLI's errors
   shown in plain words. Answers are short and non-technical.
 
@@ -90,6 +98,8 @@ that one guarantee.
   its first frame with a play badge.
 - **Contact sheet** — one labelled grid of N frames in about a second, without a render. Catch a muddy shot, a wrong
   composition or a frozen stretch before you spend a minute encoding.
+- **Picture check** — after a render, nine frames are measured across the film. If half of them are near-black or one
+  flat colour, the job says so, with the times and the fix — a film that renders cleanly can still be empty.
 - **Check fixes** — a tour through what the agent marked fixed, with before and after. "Still there" sends it back.
 
 ![Assets with previews](docs/screenshots/assets.png)
@@ -110,8 +120,8 @@ that one guarantee.
 - **Sound** — mute/solo/levels per stem, remove the music, duck it under a range, add sounds from your library or disk.
 - **Thumbnail Studio** — sketch a thumbnail, send it to the agent, annotate the variants.
 - **Agent tools (MCP)** — `hub_live`, `hub_plan`, `hub_notes`, `hub_note_update`, `hub_render`, `hub_job`,
-  `hub_project`, `hub_workspace`, `hub_contact_sheet`, `hub_generate_plate`, `hub_generate_clip`, `hub_gen_import`,
-  `hub_gen_list`, `hub_register_version`, `hub_cleanup`. The same
+  `hub_project`, `hub_workspace`, `hub_contact_sheet`, `hub_shotgrid`, `hub_beats`, `hub_generate_plate`,
+  `hub_generate_clip`, `hub_gen_import`, `hub_gen_list`, `hub_register_version`, `hub_cleanup`. The same
   tools work from a shell (`node server/cli.js`).
 
 ![Projects](docs/screenshots/projects.png)

@@ -54,6 +54,17 @@ Ban, explicitly:
 
 A good ban list names hexes, not vibes: *"no `#6C63FF`–`#4A00E0` gradients, no white cards with blur, no Inter Display."*
 
+## A film of words is not a look
+
+Six cards in the same font is not a design system; it is a slideshow with a typeface. In a short film, an ad or anything
+claiming cinematic treatment, more than 60 % text-led beats is refused outright — before a frame is drawn. If a plan needs
+that many words, it needs a visual beat: a diagram, motion graphics, footage, a generated shot. The words can stay; they
+just cannot be the only thing there is.
+
+The same rule has a per-beat version: **a brand's mark is a file, not a drawing.** A logo, wordmark or packshot is never
+rebuilt from shapes in `kinetic_type` or `motion_graphics` — it is the real asset, or a still of the product animated with
+`image_to_video`. A hand-drawn approximation is a knock-off, and it is the fastest way to make a film look cheap.
+
 ## What actually makes a look feel designed
 
 - **One accent, used rarely.** An accent that appears on every beat is the base colour.
