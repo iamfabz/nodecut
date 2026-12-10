@@ -24,6 +24,15 @@ so the difference between "looks generated" and "looks designed" is enforced rat
 > **Windows 10/11, Linux and macOS; Claude Code or OpenCode.** See [platform support](docs/PLATFORMS.md) for feature
 > limits and the remaining hardware checks. What is coming next is in **[ROADMAP.md](ROADMAP.md)**.
 
+## See it in motion
+
+[![The NodeCut promo, frame 36s: the wordmark hold](docs/promo/poster.jpg)](docs/promo/nodecut-promo.mp4)
+
+*38 seconds, cut to the beat, captured from this app running on a Mac mini — **[watch the promo
+(docs/promo/nodecut-promo.mp4)](docs/promo/nodecut-promo.mp4)**. It is built the same way a NodeCut
+film is: a component that draws every frame from its frame number, with no clock and no unseeded
+randomness, so any frame can be re-rendered on its own. [How it was made →](docs/promo/README.md)*
+
 ![Live preview with the tools dropdown](docs/screenshots/editor-tools-menu.png)
 
 _The review page: one row at the top (Back, tools, the version picker, the film's name), the scene outline beside the
