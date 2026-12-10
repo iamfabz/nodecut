@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scorePlan, gate, checkVariation, checkProductReference, MEDIA, GENERATED_MEDIA } from '../engine-hooks/vhrisk.js';
+import { scorePlan, gate, checkVariation, checkProductReference, checkFurniture, MEDIA, GENERATED_MEDIA } from '../engine-hooks/vhrisk.js';
 import * as shotgrid from './shotgrid.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -164,6 +164,9 @@ export function validate(plan) {
   // A named product invented from text alone comes back with the wrong label. The reference is the fix, and it costs one
   // still, so this is a warning: the plan can be written before the still exists, but it must say the still is needed.
   for (const p of checkProductReference(plan).issues) warnings.push(p.detail);
+  // Furniture is never a shot: a rule under the words, a frame around the picture, a label in the corner. The plan is the
+  // only place this can be stopped before someone writes the code that draws it, so it is an error, not a warning.
+  for (const f of checkFurniture(plan).issues) errors.push(f.detail);
   return { ok: errors.length === 0, errors, warnings };
 }
 

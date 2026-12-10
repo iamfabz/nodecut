@@ -31,7 +31,7 @@ C1  C2  C3
 `B2` is the centre. The four corners and four edges are the rest. That is enough: nine places is more composition than
 most one-minute films use.
 
-## The five rules
+## The six rules
 
 1. **One cell per beat, and the cell is written down.** `plan.json` carries `grid.cell` on every beat. Do not invent a
    position in `film.js` that the plan does not have.
@@ -46,6 +46,9 @@ most one-minute films use.
    is a slideshow with a fixed camera.
 5. **The hero moment is `B2`.** The centre is the strongest place in the frame. Spend it once, on the beat the film is
    for — the product, the face, the number. If everything is centred, nothing is.
+6. **No frame inside the frame.** A stroked rectangle, a ring around the subject, a border tracing the shot — that is a
+   slide border, not a shot, and the plan checker refuses a beat whose copy asks for one. The frame is already the frame.
+   If the subject needs isolating, do it with light, depth, a crop or the edit, never with a line drawn on the picture.
 
 ## What good looks like
 

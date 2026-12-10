@@ -1,7 +1,7 @@
 // Tests for vhrisk.js — the plan checker. Every case is a real failure mode this fork has shipped at least once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scorePlan, checkVariation, checkBrandMarks, checkProductReference, textFilmKind, gate, scanText, MEDIA, GENERATED_MEDIA, verdictFor } from './vhrisk.js';
+import { scorePlan, checkVariation, checkBrandMarks, checkProductReference, checkFurniture, textFilmKind, gate, scanText, MEDIA, GENERATED_MEDIA, verdictFor } from './vhrisk.js';
 
 const beat = (o = {}) => ({ t0: 0, t1: 3, medium: 'image_to_video', why: 'it earns its place', payoff: 'the jar', ...o });
 
@@ -223,4 +223,62 @@ test('a named product invented from text alone is flagged with the still that fi
   assert.match(r.issues[0].detail, /hub_generate_plate/);
   // with a plate recorded, the same beat is legitimate: the still is the reference
   assert.equal(checkProductReference({ ...plan, plates: [{ file: 'gen/plate.png' }] }).ok, true);
+});
+
+// ---- furniture: the three marks a film draws around the picture instead of in it -------------------------
+// Each case is a line from the Coca-Cola v2 review. They were in the plan first, so the plan is where they are refused.
+
+test('a rule under the words is refused at the plan, not fixed on a rendered frame', () => {
+  const plan = {
+    title: 'Coca-Cola ad v2', duration: 12,
+    beats: [
+      beat({ id: 'b1', t0: 0, t1: 4, medium: 'kinetic_type', description: 'the tagline lands', payoff: 'a thin red rule draws under the text' }),
+    ],
+  };
+  const r = checkFurniture(plan);
+  assert.equal(r.ok, false);
+  assert.equal(r.issues[0].kind, 'rule_under_type');
+  assert.match(r.issues[0].detail, /beat b1/);
+  assert.ok(gate(plan).reasons.some((x) => /rule under the words/.test(x)), gate(plan).reasons.join(' | '));
+});
+
+test('a frame or ring drawn around the shot is refused', () => {
+  const plan = {
+    title: 'Coca-Cola ad v2', duration: 12,
+    beats: [beat({ id: 'b2', t0: 0, t1: 4, medium: 'motion_graphics', description: 'a thin red ring traces around the bottle' })],
+  };
+  const r = checkFurniture(plan);
+  assert.equal(r.ok, false);
+  assert.equal(r.issues[0].kind, 'decor_frame');
+});
+
+test('a label, index or signature in the corner is refused', () => {
+  for (const support of [
+    'the beat number sits in the corner',
+    'a small label in the corner names the section',
+    'the film signs itself with a watermark',
+    'a timecode in the corner runs the whole film',
+  ]) {
+    const plan = { title: 'A film', duration: 12, beats: [beat({ id: 'b3', t0: 0, t1: 4, medium: 'image_to_video', support })] };
+    const r = checkFurniture(plan);
+    assert.equal(r.ok, false, support);
+    assert.equal(r.issues[0].kind, 'beat_label', support);
+  }
+});
+
+test('furniture is not the only reading: a chart baseline and a data label are clean', () => {
+  const plan = {
+    title: 'A film about rain', duration: 12,
+    beats: [
+      beat({ id: 'b1', t0: 0, t1: 4, medium: 'chart', description: 'monthly rainfall, one bar per month', support: 'a baseline under the chart carries the axis, labelled in millimetres' }),
+      beat({ id: 'b2', t0: 4, t1: 8, medium: 'diagram', description: 'the three stages of the cycle', payoff: 'each stage lights in turn' }),
+      beat({ id: 'b3', t0: 8, t1: 12, medium: 'kinetic_type', description: 'the claim', support: 'a supporting line sits under the claim, one size down' }),
+    ],
+  };
+  assert.equal(checkFurniture(plan).ok, true, JSON.stringify(checkFurniture(plan).issues));
+});
+
+test('a plan that says "no rule under the type" is not the mistake it forbids', () => {
+  const plan = { title: 'A film', duration: 12, beats: [beat({ id: 'b1', t0: 0, t1: 4, medium: 'kinetic_type', why: 'no rule under the type — the word is the shot' })] };
+  assert.equal(checkFurniture(plan).ok, true, 'why is not scanned, or a plan would refuse its own correction');
 });

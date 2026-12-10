@@ -274,6 +274,18 @@ beat used, so a 2 s beat lands on the same frames). The type is fitted to 86% of
 which leaves room for the 1.17 push without leaving the cell. `gridCine` falls back to `gridKinetic` if the rig is
 missing, so a film never breaks because a library was not loaded.
 
+Three rules the rig enforces, and the plan checker refuses before the code exists:
+
+- **No rule under the type unless it is the idea.** No preset draws one; `rule: true` is the opt-in, and a rule under
+  every line is the clearest AI-slideshow tell.
+- **No frame around the shot.** The frame is already the frame; a stroked rectangle, ring or border is refused as
+  `decor_frame`.
+- **Nothing in the corner.** No index, timecode or signature on the picture (`beat_label`). A label is data or it is
+  furniture.
+
+`bg: false` draws the rig with no background fill, so a full-bleed word beat can sit over the film's own picture (an ad's
+red glow, a clip already on screen) instead of a dark box: `VHGRID.gridCine(g, GRID, cell, { text, t0, dur, bg: false }, t, { cine: VHCINE, full: true })`.
+
 Everything in it obeys §2: no clock, no unseeded random, one cached noise tile (a fixed image, not a frame-dependent
 value). A test draws the same second twice on a recording canvas and fails if the call lists differ.
 

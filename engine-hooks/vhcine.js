@@ -236,8 +236,12 @@ function paintType(g, lay, t, p, o = {}) {
 // ---- the world -----------------------------------------------------------------------------------------------------
 function backdrop(g, w, h, t, p, o, cam) {
   const rise = easeOutExpo(clamp(t / Math.max(0.15, 0.31 * p.dur)));
-  g.fillStyle = o.bg || '#04050a';
-  g.fillRect(-w * 0.25, -h * 0.25, w * 1.5, h * 1.5);
+  // bg: false leaves the film's own picture underneath (see shot()). The pool and the rim still draw, because they are
+  // light in the air, not a wall.
+  if (o.bg !== false) {
+    g.fillStyle = o.bg || '#04050a';
+    g.fillRect(-w * 0.25, -h * 0.25, w * 1.5, h * 1.5);
+  }
 
   const breathe = 0.9 + 0.1 * Math.sin(t * 2.4);
   const cx = w * 0.5, cy = h * 0.46;
@@ -496,8 +500,13 @@ function shot(g, opts = {}, t = 0) {
   g.globalCompositeOperation = 'source-over';
   g.filter = 'none';
   g.letterSpacing = '0px';
-  g.fillStyle = opts.bg || '#04050a';
-  g.fillRect(0, 0, w, h);
+  // bg: a colour, or false for NO fill at all. A full-bleed word beat drawn over the film's own background (an ad's red
+  // glow, a clip that is already on screen) must not paint a dark box behind itself — the rig draws the light, not the
+  // room. The default is the rig's own near-black.
+  if (opts.bg !== false) {
+    g.fillStyle = opts.bg || '#04050a';
+    g.fillRect(0, 0, w, h);
+  }
   g.restore();
 
   // the world, through the camera

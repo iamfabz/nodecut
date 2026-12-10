@@ -297,6 +297,20 @@ export function auditSource(source, plan, grid, folder) {
   if (hasMedia && /\bcontain\b/.test(src) && !/\bcover\b/.test(src)) {
     issues.push({ kind: 'contained_media', detail: 'film.js draws media with "contain" and never with "cover" — a generated clip is being letterboxed instead of filling its shot' });
   }
+
+  // furniture drawn in code: the plan checker refuses a plan that asks for it, and this catches the code that draws it
+  // anyway. A hairline rule, a stroked rectangle, a label set at furniture size — the three marks that make a film look
+  // generated even when every shot is good. None of them is a shot, so none of them has a cell.
+  const thinRule = /fillRect\([^;]*?,\s*(?:1|2|3)\s*[,)]/.test(src) || /fillRect\([^;]*?,\s*Math\.max\(\s*(?:1|2|3)\s*,/.test(src);
+  if (thinRule) {
+    issues.push({ kind: 'stray_rule', detail: 'film.js draws a hairline rule (a fillRect one to three pixels thick) — a rule under the type is the clearest AI-slideshow tell; cut it, or draw it through VHCINE with rule: true when the rule is the idea' });
+  }
+  if (/\bstrokeRect\s*\(/.test(src)) {
+    issues.push({ kind: 'decor_frame', detail: 'film.js strokes a rectangle around the picture — the frame is already the frame; cut it and separate the subject with light, depth or a crop' });
+  }
+  if (/\bfont\s*=\s*[`'"][^`'"]*\b(?:1[0-9]|2[0-4])px\b/.test(src)) {
+    issues.push({ kind: 'tiny_label', detail: 'film.js sets a label at 24 px or less — a corner index, caption or signature is furniture, not a shot; nothing a viewer must read goes below 19 px' });
+  }
   return { ok: issues.length === 0, usesGrid, missing, cellHits, audio, issues };
 }
 

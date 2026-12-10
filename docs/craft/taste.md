@@ -69,24 +69,27 @@ rebuilt from shapes in `kinetic_type` or `motion_graphics` — it is the real as
 
 - **One accent, used rarely.** An accent that appears on every beat is the base colour.
 - **A material, not a style.** "Backlit amber glass" produces decisions. "Clean and modern" produces nothing.
-- **Consistency of grade.** One grade over the whole film, including the graphics and the labels, so the furniture belongs
-  to the same lens.
+- **Consistency of grade.** One grade over the whole film, including the graphics and any data label, so they belong to
+  the same lens.
 - **Deliberate imperfection.** Grain, a slight vignette, a 4-frame burn on the cuts. Perfect frames look synthetic.
-- **Something in the corners.** A section label, a timecode, a frame counter. It fills dead space and reads as designed.
+- **Nothing in the corners.** No section label, no timecode, no frame counter, no signature. A film that numbers its own
+  beats is showing the viewer its storyboard. Dead space is composition: leave it, or move the subject into it.
 
 ## Filling the frame
 
-A frame with a subject and nothing else looks like a template. Give every frame a second layer:
+A frame with a subject and nothing else looks like a template. Give every frame a second layer — a layer of the
+**subject's world**, never a mark drawn around it:
 
 | layer | example |
 |---|---|
-| a rule or measure | hairlines that open from the centre, a baseline under a chart |
-| an index | `III · THE ELEMENT`, `03 / 06` |
-| a gauge | an arc that draws around the product and keeps turning slowly |
-| a counter | a number that climbs |
+| a measure | a baseline under a chart, a scale beside the object — attached to data, not floating |
+| a second subject | a hand entering frame, a reflection, the thing behind the thing |
+| a gauge | a number that climbs, a bar that fills — measuring something real |
 | light | a warm pool behind the subject, a rim that travels |
+| texture | condensation, dust, a surface that catches the light |
 
-Two of these per beat is plenty. Five is noise.
+Two of these per beat is plenty. Five is noise. A rule, a ring or a label is not a layer: it is furniture, and the plan
+checker refuses it before the code that would draw it exists.
 
 ## The test
 

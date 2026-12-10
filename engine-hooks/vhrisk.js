@@ -355,6 +355,42 @@ function checkProductReference(plan) {
   return { ok: issues.length === 0, issues };
 }
 
+// 9. furniture: the marks a film draws around the picture instead of in it.
+//
+// Three tells, one impulse — decorate the frame because the shot is not enough:
+//   - a rule or bar UNDER the words (an underline under every line is the clearest AI-slideshow tell);
+//   - a ring, border or rectangle AROUND the shot (the frame is already the frame);
+//   - a label, index or timecode IN THE CORNER (a film that numbers its own beats shows the viewer its storyboard).
+// None of them is a shot. They are refused at the plan, before the code that would draw them exists, because a note on a
+// rendered film is a day too late.
+const RULE_WORD = /\b(rule|bar|underline|hairline|stroke)\b/i;
+const UNDER_WORD = /\b(under|underneath|beneath|below)\b/i;
+const TYPE_WORD = /\b(type|text|word|words|copy|tagline|headline|letter|letters|title)\b/i;
+const FRAME_BEFORE_AROUND = /\b(ring|border|outline|rectangle|box|frame)\b[^.]{0,40}\baround\b/i;
+const LABEL_WORD = /\b(label|index|indices|number|numeral|timecode|watermark|signature|caption)\b/i;
+const CORNER_WORD = /\bcorner\b/i;
+
+function checkFurniture(plan) {
+  const beats = beatsOf(plan);
+  const issues = [];
+  beats.forEach((b, i) => {
+    // why is not scanned: "no rule under the type" is a plan saying the opposite of the mistake
+    const text = [b.name, b.description, b.payoff, b.support].filter(Boolean).join(' ');
+    const id = b.id || `#${i + 1}`;
+    const textLed = mediumOf(b) === 'kinetic_type';
+    if (RULE_WORD.test(text) && UNDER_WORD.test(text) && (textLed || TYPE_WORD.test(text))) {
+      issues.push({ kind: 'rule_under_type', at: i, detail: `beat ${id} asks for a rule under the words — an underline under type is the clearest AI-slideshow tell. Cut it; a rule is drawn only when the rule is the idea, and then by VHCINE with rule: true` });
+    }
+    if (FRAME_BEFORE_AROUND.test(text)) {
+      issues.push({ kind: 'decor_frame', at: i, detail: `beat ${id} asks for a frame around the shot — the frame is already the frame. Cut the ring/border; separate the subject with light, depth or a crop instead` });
+    }
+    if ((LABEL_WORD.test(text) && CORNER_WORD.test(text)) || /\b(watermark|timecode|signature)\b/i.test(text)) {
+      issues.push({ kind: 'beat_label', at: i, detail: `beat ${id} asks for a label in the corner — a film that numbers its own beats, or signs itself, shows the viewer the tool. A label must be data (an axis, a price), never furniture` });
+    }
+  });
+  return { ok: issues.length === 0, issues };
+}
+
 // ---- the gate --------------------------------------------------------------------------------------------
 
 // gate(plan, opts) -> { pass, score, reasons }. A plan at or above `maxAverage` does not get built.
@@ -363,6 +399,7 @@ function gate(plan, opts = {}) {
   const score = scorePlan(plan, opts);
   const variation = checkVariation(plan);
   const brand = checkBrandMarks(plan);
+  const furniture = checkFurniture(plan);
   const reasons = [];
   if (score.empty) return { pass: false, score, variation, reasons: ['The plan has no beats'] };
   if (score.average >= max) reasons.push(`Slideshow risk ${score.average} is at or above the limit (${max})`);
@@ -379,7 +416,8 @@ function gate(plan, opts = {}) {
     reasons.push(`Too much of this ${kind} is words: ${score.dimensions.typography_overreliance.reason}. Replace at least one text-led beat with a visual one — a diagram, motion graphics, footage or a generated shot — before building it`);
   }
   if (!brand.ok) reasons.push(...brand.issues.map((i) => i.detail));
-  return { pass: reasons.length === 0, score, variation, brand, reasons };
+  if (!furniture.ok) reasons.push(...furniture.issues.map((i) => i.detail));
+  return { pass: reasons.length === 0, score, variation, brand, furniture, reasons };
 }
 
 // textFilmKind(plan, opts) -> 'short film' | 'ad' | 'cinematic film' | ''.
@@ -405,6 +443,7 @@ const VHRISK = {
   checkVariation,
   checkBrandMarks,
   checkProductReference,
+  checkFurniture,
   textFilmKind,
   scanText,
   gate,
@@ -416,4 +455,4 @@ const VHRISK = {
 // Also reachable as a global, so a classic <script> film can use it after a one-time dynamic import.
 if (typeof window !== 'undefined') window.VHRISK = VHRISK;
 export default VHRISK;
-export { MEDIA, MEDIUM_FAMILY, GENERATED_MEDIA, scorePlan, checkVariation, checkBrandMarks, checkProductReference, textFilmKind, scanText, gate, verdictFor };
+export { MEDIA, MEDIUM_FAMILY, GENERATED_MEDIA, scorePlan, checkVariation, checkBrandMarks, checkProductReference, checkFurniture, textFilmKind, scanText, gate, verdictFor };

@@ -36,7 +36,8 @@ Ordered by how often they turn up:
 2. **Copy that is still assembling when the cut lands.** The line never completed. Time the arrival and hold.
 3. **Text on a busy area with no separation.** Contrast measured on the actual frame, not against black.
 4. **Everything entering the same way.** Every beat fades in. Rotate the entrances.
-5. **Dead corners.** Subject centred, nothing else in the frame. Add furniture.
+5. **Dead corners.** Subject centred, nothing else in the frame. Add a layer of the subject's world — light, texture, a
+   hand — never a label, a rule or a frame drawn around the picture.
 6. **The same medium three beats running.** The checker refuses this, but it also simply reads badly.
 7. **A graphic sitting on top of the subject.** A ring over a jar reads as a crop. Keep overlays outside the silhouette.
 8. **A chart with no numbers, or a diagram with no labels.** Drawn is not designed.

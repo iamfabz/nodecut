@@ -23,7 +23,7 @@ It does not earn its place when it describes what you can already see.
 | brand / end card | 64–96 px, weight 300–400, tracking 0.6–0.8 em | whispers; it is looked at longest |
 | claim | 40–56 px, weight 500–600 | the boldest line, but not the biggest |
 | supporting line | 20–24 px, weight 400–500 | must still be readable at 640 px wide |
-| label / index / timecode | 11–13 px, weight 500, tracking 0.4 em | furniture; invisible unless looked for |
+| label (data only) | 11–13 px, weight 500, tracking 0.4 em | an axis label or a unit; never a beat number, a caption or a signature |
 
 **Never below 19 px** for anything a viewer must read. **Never above ~100 px** — a giant word is a shout, and a shout is
 what templates do.
@@ -59,7 +59,13 @@ the default to Helvetica or Arial "because it is neutral": neutral is what a doc
 document is the failure.
 
 **No rule under the type unless it is the idea.** The rig draws a hairline under the block only when the beat asks for it
-(`rule: true`); no preset turns it on. A line under every line of copy is the tell of a template.
+(`rule: true`); no preset turns it on. A line under every line of copy is the tell of a template. The plan checker refuses
+a beat whose copy asks for a rule under the words, because that is the decision being made before any code exists.
+
+**Nothing in the corner.** No index, no timecode, no signature, no watermark. A film that numbers its own beats is
+showing the viewer its storyboard; a film that signs itself is an advert for the tool that made it. A label is allowed
+only when it is data — a chart's axis, a price, a measurement — and it sits where the data is, not in the corner of the
+frame.
 
 ## The scrim
 

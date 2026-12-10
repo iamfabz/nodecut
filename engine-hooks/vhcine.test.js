@@ -180,3 +180,16 @@ test('vhcine: gridCine clips to the cell and hands the rig the inner box and the
   assert.equal(seen.t, 0.5, 'the rig sees beat-local time, not film time');
   assert.equal(g.calls.at(-1)[0], 'restore', 'the clip must be undone or every later beat inherits it');
 });
+
+test('vhcine: bg false leaves the film\'s own picture instead of painting a dark box', () => {
+  const base = { w: 640, h: 360, dur: 2, text: 'ICE COLD' };
+  const dark = recorder();
+  VHCINE.shot(dark, base, 1);
+  assert.ok(dark.calls.some((c) => c[0] === 'fillStyle' && c[1] === '#04050a'), 'the default is the rig\'s near-black');
+  const over = recorder();
+  VHCINE.shot(over, { ...base, bg: false }, 1);
+  assert.ok(!over.calls.some((c) => c[0] === 'fillStyle' && c[1] === '#04050a'), 'bg:false must not paint the room');
+  // the world still draws: the light pool and the rim are in the air, not a wall
+  assert.ok(over.calls.some((c) => c[0] === 'radial'), 'the pool still draws over the film');
+  assert.ok(over.calls.some((c) => c[0] === 'fillText'), 'the words still draw');
+});

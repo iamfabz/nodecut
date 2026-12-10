@@ -206,3 +206,39 @@ test('auditSource flags a paid clip letterboxed with contain', () => {
   const fixed = auditSource(src.replace("'contain'", "'cover'"), plan(), rec.grid, dir);
   assert.ok(!fixed.issues.some(i => i.kind === 'contained_media'));
 });
+
+// ---- furniture in the code: the plan refuses it, and this names the film that draws it anyway ---------------
+
+test('auditSource names a hairline rule, a stroked frame and a corner label in the code', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const base = `import './vhgrid.js';\n// b1 b2 b3 A1 B2 C3\n`;
+  const rule = auditSource(base + `g.fillRect(120, 480, 640, 2);\n`, plan(), rec.grid, dir);
+  assert.ok(rule.issues.some(i => i.kind === 'stray_rule'), 'a 2 px fillRect is the underline');
+  const frame = auditSource(base + `g.strokeRect(40, 40, 1840, 1000);\n`, plan(), rec.grid, dir);
+  assert.ok(frame.issues.some(i => i.kind === 'decor_frame'), 'a stroked rectangle is a frame around the shot');
+  const label = auditSource(base + `g.font = '500 22px Montserrat';\n`, plan(), rec.grid, dir);
+  assert.ok(label.issues.some(i => i.kind === 'tiny_label'), '22 px is a corner label, not a shot');
+  // each detail tells the film what to do instead of only what is wrong
+  for (const kind of ['stray_rule', 'decor_frame', 'tiny_label']) {
+    const issue = [rule, frame, label].flatMap(r => r.issues).find(i => i.kind === kind);
+    assert.ok(issue.detail.length > 60, kind + ' must carry the fix');
+  }
+});
+
+test('auditSource leaves a real shot alone: type at display size, bars in a chart, no border', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan()));
+  write(dir, plan());
+  const rec = read(dir);
+  const src = `import './vhgrid.js';\n// b1 b2 b3 A1 B2 C3\n` +
+    `g.font = '800 96px Montserrat';\n` +
+    `g.fillRect(200, 300, 48, 240);\n` +          // a chart bar: 48 px wide, not a hairline
+    `g.fillRect(0, 0, 1920, 1080);\n`;            // a full-frame background
+  const r = auditSource(src, plan(), rec.grid, dir);
+  for (const kind of ['stray_rule', 'decor_frame', 'tiny_label']) {
+    assert.ok(!r.issues.some(i => i.kind === kind), kind + ': ' + JSON.stringify(r.issues));
+  }
+});
