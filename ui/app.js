@@ -554,14 +554,14 @@ export async function removeProject(p, after) {
     h('div', { class: 'mono', style: { fontSize: '12.5px', wordBreak: 'break-all', margin: '4px 0 8px' } }, where),
     h('div', { class: 'muted' }, `Size: ${GB(p.sizes?.total || 0)}`),
     opt('hide', 'Remove from list', 'NodeCut will hide this project without changing any files. Restore it from Settings → Hidden projects.'),
-    opt('delete', `Delete folder (${trashName()})`, p.group ? `This film’s files go to the ${trashName()}, where you can restore them.` : `The entire project folder goes to the ${trashName()}, where you can restore it. Unavailable while rendering.`)), 'Apply');
+    opt('delete', `Delete folder (${trashName()})`, p.group ? `This film’s files go to the ${trashName()}, where you can restore them. A render of it is stopped first.` : `The entire project folder goes to the ${trashName()}, where you can restore it. A render of it is stopped first.`)), 'Apply');
   if (!ok) return false;
   try {
     if (mode === 'hide') { await api(`/api/project/${p.id}/hide`, { method: 'POST' }); toast('Removed from list (Settings → Hidden projects)'); }
     else {
-      toast(`Sending to ${trashName()}…`);
+      toast(`Stopping any render, then sending to ${trashName()}…`);
       const r = await api(`/api/project/${p.id}/delete-folder`, { method: 'POST' });
-      if (r.ok) toast(`Sent to ${trashName()} · ${GB(p.sizes?.total || 0)} freed`); else toast('Could not delete: ' + (r.error || ''), true);
+      if (r.ok) toast(`Sent to ${trashName()} · ${GB(p.sizes?.total || 0)} freed` + (r.cancelled?.length ? ` · ${r.cancelled.length} render stopped` : '')); else toast('Could not delete: ' + (r.error || ''), true);
     }
   } catch (e) { toast(e.message, true); return false; }
   after && after(); return true;

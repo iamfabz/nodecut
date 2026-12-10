@@ -60,10 +60,14 @@ async function mediaIn(dir) {
 const exists = p => { try { fs.accessSync(p); return true; } catch { return false; } };
 const cid = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
 
-// a project with a render running right now is left alone
-function busyWhy(p) {
+// a project with a render running right now is left alone.
+// `liveOnly` skips the two guesses below (a fresh log, a half-written chunk): they exist to spot a render started
+// outside the queue, and they cannot tell that apart from the corpse of a job the queue has just cancelled. A caller
+// that has already stopped the queue's own render asks for the live check only.
+function busyWhy(p, { liveOnly = false } = {}) {
   if (jobs.list().some(j => j.project === p.id && (j.state === 'running' || j.state === 'queued'))) return 'a render is in the NodeCut queue';
   try { const g = guardState(); if (g.running && (g.renders || []).some(r => [r.project, r.dir, r.cwd, r.path].some(x => typeof x === 'string' && x && (isInside(x, p.path) || isInside(p.path, x))))) return 'currently rendering'; } catch { }
+  if (liveOnly) return null;
   for (const f of [path.join('render', 'log.txt'), 'render.log', 'render_log.txt']) { try { if (Date.now() - fs.statSync(path.join(p.path, f)).mtimeMs < 10 * 60e3) return 'render log updated in the last 10 minutes'; } catch { } }
   try { if (fs.readdirSync(path.join(p.outDir || p.path, 'render', 'chunks')).some(f => f.endsWith('.tmp.mp4') && Date.now() - fs.statSync(path.join(p.outDir || p.path, 'render', 'chunks', f)).mtimeMs < 10 * 60e3)) return 'unfinished render chunk found (a render may still be running)'; } catch { }
   return null;

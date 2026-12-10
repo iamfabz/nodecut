@@ -669,7 +669,9 @@ route('POST', '/api/hidden/restore', async (req) => {
   scan().catch(() => { }); return { ok: true };
 });
 // "Delete folder": the project's folder (a 3D scene: also its out\<scene>; loose files: just those files) to the Recycle Bin.
-// Never a configured root itself or anything outside one, never while it renders or is queued.
+// Never a configured root itself or anything outside one. A render is not a reason to refuse: deleting is the user's
+// decision, so the queue stops first and the delete waits for the child processes to exit — a folder moved out from
+// under a render that is still dying leaves chunks behind and a job that fails on a path nobody asked about.
 route('POST', '/api/project/:id/delete-folder', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   const roots = config().roots.map(r => r.path);
@@ -677,13 +679,17 @@ route('POST', '/api/project/:id/delete-folder', async (req, url, { id }) => {
   for (const t of targets) {
     if (!roots.some(r => isInside(t, r)) || roots.some(r => norm(r) === norm(t))) throw Object.assign(new Error('This folder cannot be deleted: it is one of NodeCut\'s folders itself, or outside them.'), { code: 403 });
   }
-  if (jobs.list().some(j => j.project === id && ['queued', 'running'].includes(j.state))) throw Object.assign(new Error('This project is rendering or queued; try again when it is done.'), { code: 409 });
-  const why = busyWhy(p); if (why) throw Object.assign(new Error('Cannot delete right now: ' + why + '.'), { code: 409 });
+  const stop = await jobs.cancelProject(id);
+  if (stop.remaining.length) throw Object.assign(new Error('A render for this project has not stopped yet; try again in a moment.'), { code: 409 });
+  // Only a render that is actually alive blocks now. The fresh log and the half-written chunk a cancelled render leaves
+  // behind are the corpse of the job just stopped, not a second one — and they would otherwise block deletion for ten
+  // minutes after every cancelled render.
+  const why = busyWhy(p, { liveOnly: true }); if (why) throw Object.assign(new Error('Cannot delete right now: ' + why + '.'), { code: 409 });
   if (cleanStatus()?.state === 'running') throw Object.assign(new Error('A cleanup is running; try again when it is done.'), { code: 409 });
   const res = await recyclePaths(targets.map(t => ({ path: t, size: p.group ? 0 : (p.sizes?.total || 0) })));
   const bad = res.filter(r => !r.ok);
   if (bad.length < res.length) dropProject(id);
-  return { ok: !bad.length, results: res, error: bad[0]?.error || null };
+  return { ok: !bad.length, results: res, cancelled: stop.cancelled, error: bad[0]?.error || null };
 });
 route('GET', '/api/renders', () => rendersPayload(true));
 route('POST', '/api/renders/cmd', async (req) => {

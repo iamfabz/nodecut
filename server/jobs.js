@@ -26,6 +26,19 @@ const listeners = new Set();
 const procs = new Map();
 const stopping = new Map(); // Unix tree termination can outlive the root process during its grace period.
 const executing = new Set(); // Includes preparation, validation and muxing, even after cancellation was requested.
+// Jobs waiting to hear that their process tree is gone. A caller that is about to move the project folder (deleting a
+// project) has to know the render is really dead, not merely marked cancelled, or it deletes a folder a dying render is
+// still writing chunks into.
+const settleWaiters = new Map();
+function settled(id) {
+  if (!executing.has(id)) return Promise.resolve();
+  return new Promise(resolve => { const set = settleWaiters.get(id) || new Set(); set.add(resolve); settleWaiters.set(id, set); });
+}
+function markSettled(id) {
+  const set = settleWaiters.get(id); if (!set) return;
+  settleWaiters.delete(id);
+  for (const resolve of set) resolve();
+}
 export const onJob = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 const emit = (type, job) => { if (type === 'progress' || type === 'running') job.progressAt = Date.now(); save(); for (const fn of listeners) try { fn({ type, job: pub(job) }); } catch { } };
 const save = () => writeJson(FILE, jobs.slice(-200));
@@ -164,7 +177,7 @@ async function pump() {
       if (other) { if (next.waiting !== other) { next.waiting = other; emit('waiting', next); } if (!waitTimer) waitTimer = setTimeout(() => { waitTimer = null; pump(); }, 5000); break; }
       next.waiting = null;
       executing.add(next.id);
-      runJob(next).catch(async e => { await stopping.get(next.id); restoreChunks(next); if (next.state === 'cancelled') return; next.state = 'failed'; next.error = String(e.message || e); next.finishedAt = now(); emit('failed', next); }).finally(async () => { await stopping.get(next.id); stopping.delete(next.id); executing.delete(next.id); setTimeout(pump, 500); });
+      runJob(next).catch(async e => { await stopping.get(next.id); restoreChunks(next); if (next.state === 'cancelled') return; next.state = 'failed'; next.error = String(e.message || e); next.finishedAt = now(); emit('failed', next); }).finally(async () => { await stopping.get(next.id); stopping.delete(next.id); executing.delete(next.id); markSettled(next.id); setTimeout(pump, 500); });
     }
   } finally { pumping = false; }
 }
@@ -504,6 +517,28 @@ export function cancel(id) {
   const children = [...(procs.get(id) || [])].filter(c => c.pid);
   if (children.length) stopping.set(id, Promise.allSettled(children.map(c => killTree(c.pid).catch(() => { try { c.kill(); } catch { } }))));
   j.state = 'cancelled'; j.finishedAt = now(); emit('cancelled', j); return true;
+}
+
+// cancelProject(projectId, { waitMs }) -> { cancelled, remaining }
+//
+// Deleting a project is the user's decision, not a reason to be refused: every queued or running job for it is
+// cancelled, and this waits for the child processes to actually exit before answering. `cancel()` alone is not enough —
+// it marks the job cancelled while the process tree is still being killed, and that dying render keeps writing chunks
+// into the folder about to be moved. `remaining` names anything still alive, so the caller can refuse to delete under a
+// render that would not die instead of racing it.
+export async function cancelProject(projectId, { waitMs = 20000 } = {}) {
+  const mine = jobs.filter(j => j.project === projectId && ['queued', 'running'].includes(j.state));
+  const cancelled = mine.filter(j => cancel(j.id)).map(j => j.id);
+  const alive = () => jobs.filter(j => j.project === projectId && executing.has(j.id)).map(j => j.id);
+  const waiting = alive();
+  if (waiting.length) {
+    // the timeout is a last resort: a process that ignores SIGKILL would otherwise hang the request forever
+    let timer = null;
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, waitMs); if (timer && typeof timer.unref === 'function') timer.unref(); });
+    await Promise.race([Promise.allSettled(waiting.map(settled)), timeout]);
+    if (timer) clearTimeout(timer);
+  }
+  return { cancelled, remaining: alive() };
 }
 
 // a job that was running when the hub stopped is put back at the front of the queue

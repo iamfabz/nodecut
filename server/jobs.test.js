@@ -34,7 +34,7 @@ function harness(platform = {}) {
     findBrowser: () => ({ path: '/tools/browser' }),
     shellCommand: cmd => ({ file: 'cmd.exe', args: ['/d', '/s', '/c', '"' + cmd + '"'], opts: { windowsVerbatimArguments: true } }),
     killTree: async pid => { spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }); },
-    process: { env: {} }, setTimeout: fn => { timers.push(fn); return timers.length; },
+    process: { env: {} }, setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => { },
     readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers } }
       : file.endsWith('manifest.json') ? { dur: 2, fps: 60, chunkFrames: 120, chunkSec: 2 } : fallback,
     // versions.json is read through the tolerant reader, so the double has to provide it: without it the real one is
@@ -52,7 +52,7 @@ function harness(platform = {}) {
     HUB_DIR: base, audioOf: p => { const f = path.join(p.path, 'audio', 'mix.wav'); return files.has(f) ? f : null; }, refersToHub: s => refersToHub(s, base), isInside,   // the film's own mix, when the test put one there
     ...platform,
   };
-  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes};', ctx);
+  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,cancelProject,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes};', ctx);
   ctx.queue.onJob(event => events.push(event));
   return { ...ctx.queue, children, events, files, log, projects, timers,
     setWorkers: value => { workers = value; }, setGuard: value => { guard = value; }, setParallel: value => { maxParallel = value; }, setEncoder: value => { encoder = value; },
@@ -184,6 +184,38 @@ test('a cancelled root exiting cannot release the queue before its process tree 
   await assert.rejects(h.create({ project: 'p1', mode: 'full' }), e => e.code === 409);
   stopped(); await flush(); await h.pump(); await flush();
   assert.equal(h.get(second.id).state, 'running'); assert.equal(h.get(first.id).state, 'cancelled');
+});
+
+test('cancelProject cancels a running render and waits until the process tree is gone', async () => {
+  const h = harness(), job = await h.create({ project: 'p1', mode: 'full' }); await flush();
+  const child = h.children[0];
+  let answered = false;
+  const stopping = h.cancelProject('p1').then(r => { answered = true; return r; });
+  await flush();
+  // marked cancelled is not stopped: the answer must wait for the child to exit
+  assert.equal(h.get(job.id).state, 'cancelled'); assert.equal(answered, false);
+  await h.close(child, '', 1);
+  const r = await stopping;
+  assert.deepEqual([...r.cancelled], [job.id]); assert.equal(r.remaining.length, 0);
+  assert.equal(h.get(job.id).state, 'cancelled'); assert.equal(h.executing.size, 0);
+});
+
+test('cancelProject answers at once for a project that is only queued', async () => {
+  const h = harness(), first = await h.create({ project: 'p1', mode: 'full' }); await flush();
+  const second = await h.create({ project: 'p2', mode: 'full' }); await flush();
+  assert.equal(h.get(second.id).state, 'queued');
+  const stopped = await h.cancelProject('p2');
+  assert.deepEqual([...stopped.cancelled], [second.id]); assert.equal(stopped.remaining.length, 0);
+  assert.equal(h.get(second.id).state, 'cancelled');
+  h.cancel(first.id); await h.close(h.children[0], '', 1);
+});
+
+test('cancelProject leaves the other project rendering', async () => {
+  const h = harness(), job = await h.create({ project: 'p1', mode: 'full' }); await flush();
+  const nothing = await h.cancelProject('p2');
+  assert.equal(nothing.cancelled.length, 0); assert.equal(nothing.remaining.length, 0);
+  assert.equal(h.get(job.id).state, 'running');
+  h.cancel(job.id); await h.close(h.children[0], '', 1);
 });
 
 test('cancellation during mux kills that process and does not register an output', async () => {
